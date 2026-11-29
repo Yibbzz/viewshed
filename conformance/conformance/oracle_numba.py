@@ -28,7 +28,7 @@ import types
 import numpy as np
 from numba import njit, prange
 
-from . import certify, oracle
+from . import certify, limits_oracle, oracle
 from .oracle_fast import blocked_exact_patches
 
 VERSION = oracle.VERSION
@@ -567,7 +567,7 @@ def _decide_pass(z, ue, ve, ze, e_ue, e_ve, e_ze, th, drop, res, cells, out, pyr
 
 def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
              max_distance=None, curvature=False, refraction=0.13, earth_radius=6371008.8,
-             clearance=True):
+             clearance=True, min_distance=0.0, azimuth=None, elevation=None):
     """Same signature and result as oracle.viewshed: (visible, clearance, n_exact).
     With clearance=False the clearance comes back as None, visibility is unchanged,
     and n_exact (cells this run decided exactly) can be lower."""
@@ -625,6 +625,10 @@ def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
                                            r, c, target_height, drop, patches)
     visible = np.zeros(z.shape, dtype=bool)
     visible[rr, cc] = ~blocked
+    if limits_oracle.limited(min_distance, azimuth, elevation):
+        visible &= limits_oracle.bilinear_mask(z, transform, (x, y), ground, observer_height,
+                                               target_height, drop, min_distance, azimuth,
+                                               elevation)
     clr = None
     if clearance:
         clr = np.full(z.shape, np.nan)

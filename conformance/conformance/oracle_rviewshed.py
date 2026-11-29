@@ -27,6 +27,8 @@ import math
 
 import numpy as np
 
+from . import limits_oracle
+
 VERSION = "rviewshed-2"   # 2: earth curvature and refraction
 
 # (sign of d_row, sign of d_col) -> (ENTER (d_col, d_row), EXIT (d_col, d_row)), row grows south
@@ -60,10 +62,12 @@ def _corner_height(z, r, c, oc, orow):
 
 
 def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0, max_distance=None,
-             curvature=False, refraction=0.13, earth_radius=6371008.8):
+             curvature=False, refraction=0.13, earth_radius=6371008.8,
+             min_distance=0.0, azimuth=None, elevation=None):
     """Visibility of every cell under the r.viewshed model. With `curvature`, each
     sample (centre or corner, after averaging) and the target are lowered by
-    d^2 / (2 R) * (1 - refraction) at their own distance d from the observer."""
+    d^2 / (2 R) * (1 - refraction) at their own distance d from the observer.
+    min_distance, azimuth and elevation (limits_oracle.py) only filter the result."""
     z = np.asarray(z, dtype=float)
     rows, cols = z.shape
     res = abs(transform[1])
@@ -122,4 +126,8 @@ def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0, max
         gi = np.where(d1 > 0, before, np.where(d1 < 0, after, gb[:, 1]))
         visible[rr[i], cc[i]] = not (gi > gt).any()
     visible[rv, cv] = True
+    if limits_oracle.limited(min_distance, azimuth, elevation):
+        visible &= limits_oracle.rviewshed_mask(z, transform, rv, cv, observer_height,
+                                                target_height, drop, min_distance, azimuth,
+                                                elevation)
     return visible

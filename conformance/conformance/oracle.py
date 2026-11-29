@@ -31,7 +31,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from . import certify
+from . import certify, limits_oracle
 
 VERSION = "bilinear-4"   # 2: earth curvature and refraction; 3: certified float decisions; 4: observer on a patch edge or vertex next to no-data
 
@@ -164,11 +164,13 @@ def drop_factor(curvature, refraction, earth_radius):
 
 
 def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
-             max_distance=None, curvature=False, refraction=0.13, earth_radius=6371008.8):
+             max_distance=None, curvature=False, refraction=0.13, earth_radius=6371008.8,
+             min_distance=0.0, azimuth=None, elevation=None):
     """Exact visibility and clearance for every cell. Returns (visible, clearance, n_exact).
 
     With `curvature`, every surface point and the target are lowered by
-    d^2 / (2 R) * (1 - refraction) at horizontal distance d from the observer."""
+    d^2 / (2 R) * (1 - refraction) at horizontal distance d from the observer.
+    min_distance, azimuth and elevation (limits_oracle.py) only filter `visible`."""
     z = np.asarray(z, dtype=float)
     if transform[2] != 0 or transform[4] != 0 or abs(abs(transform[1]) - abs(transform[5])) > 0:
         raise ValueError("needs a north-up raster with square cells")
@@ -232,4 +234,8 @@ def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
                 blocked = False
             visible[r, c] = not blocked
             clearance[r, c] = far
+    if limits_oracle.limited(min_distance, azimuth, elevation):
+        visible &= limits_oracle.bilinear_mask(z, transform, (x, y), ground, observer_height,
+                                               target_height, drop, min_distance, azimuth,
+                                               elevation)
     return visible, clearance, n_exact
