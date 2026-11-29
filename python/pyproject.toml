@@ -26,6 +26,7 @@ Issues = "https://github.com/Yibbzz/viewshed/issues"
 
 [project.optional-dependencies]
 test = ["pytest"]
+io = ["rasterio"]
 
 [tool.maturin]
 manifest-path = "../crates/viewshed-py/Cargo.toml"
