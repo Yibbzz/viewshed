@@ -83,9 +83,24 @@ def _heights(*pairs):
             raise ValueError(f"{name} must be >= 0")
 
 
+def _window(gt, shape, x, y, distance):
+    """Slices holding every cell within distance of (x, y), with two cells to spare for
+    rounding and for observers moved to their cell's centre."""
+    if distance is None:
+        return slice(0, shape[0]), slice(0, shape[1])
+    det = gt[1] * gt[5] - gt[2] * gt[4]
+    dx, dy = x - gt[0], y - gt[3]
+
+    def side(u, v, n):
+        at, r = (u * dx + v * dy) / det, distance * math.hypot(u, v) / abs(det) + 2
+        return slice(math.floor(min(max(at - r, 0), n)), math.ceil(min(max(at + r, 0), n)))
+
+    return side(-gt[4], gt[1], shape[0]), side(gt[5], -gt[2], shape[1])
+
+
 def viewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
              max_distance=None, curvature=True, refraction=0.13,
-             earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed"):
+             earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", crop=False):
     """Which cells can be seen from `observer` = (x, y)? A bool array shaped like `dem`.
 
     observer_height: eye height above the surface at the observer.
@@ -93,12 +108,18 @@ def viewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
     max_distance: cells farther than this are not visible (None = no limit).
     curvature, refraction, earth_radius: earth curvature correction (see module docs).
     surface: "rviewshed" (default, matches GRASS) or "bilinear" (exact bilinear line of sight).
+    crop: return (visible, window) instead: window is the (rows, columns) slices around every
+        cell within max_distance, and visible is the full result's `[window]`.
     """
     _heights(("observer_height", observer_height), ("target_height", target_height))
     x, y = (float(v) for v in observer)
-    return _viewshed.viewshed(_dem(dem), _transform(transform), x, y, float(observer_height),
-                              float(target_height), _distance(max_distance), bool(curvature),
-                              float(refraction), float(earth_radius), str(surface))
+    visible = _viewshed.viewshed(_dem(dem), _transform(transform), x, y, float(observer_height),
+                                 float(target_height), _distance(max_distance), bool(curvature),
+                                 float(refraction), float(earth_radius), str(surface))
+    if not crop:
+        return visible
+    window = _window(_transform(transform), visible.shape, x, y, _distance(max_distance))
+    return visible[window].copy(), window
 
 
 def reverse_viewshed(dem, transform, target, target_height=0.0, observer_height=1.6,
