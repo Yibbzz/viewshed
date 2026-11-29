@@ -155,7 +155,7 @@ Exact to within 10⁻⁹ in the tangent of the angle (certified for every cell),
 ```python
 svf = viewshed.sky_view_factor(dem, transform, kind="visible_sky", azimuths=32)
 iso = viewshed.sky_view_factor(dem, transform, kind="isotropic", azimuths=32)
-open = viewshed.openness(dem, transform, kind="positive", azimuths=32)
+opn = viewshed.openness(dem, transform, kind="positive", azimuths=32)
 ```
 
 The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over the horizon elevations `H`. The isotropic factor is the diffuse sky view factor of Dozier & Frew (1990) for the local sloped surface. Positive openness is the mean of `90° - H` (Yokoyama et al. 2002); negative openness measures the terrain below the surface. The directions are evenly spaced clockwise from grid north, 32 by default. `max_distance` limits the terrain that counts.
