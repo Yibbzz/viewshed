@@ -41,6 +41,7 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
+use crate::limits::{Limits, Observer};
 use crate::{Error, Grid, Options};
 
 const U: f64 = f64::EPSILON / 2.0; // 2^-53
@@ -2665,8 +2666,9 @@ fn near_table(grid: &Grid, s: &Setup, eye: f64) -> Option<NearTable> {
     Some(NearTable { ub, scale })
 }
 
-/// The cells by the sector-parallel horizon (VIEWSHED_MODE=sector).
-fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], seen: &mut [bool], eye: f64) {
+/// The cells by the sector-parallel horizon (VIEWSHED_MODE=sector). `sparse`: whole
+/// directions may have no targets (field-of-view limits), so look for sectors to skip.
+fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], seen: &mut [bool], eye: f64, sparse: bool) {
     use std::f64::consts::PI;
     let mut lap = Lap::new();
     let (rows, cols) = (grid.rows, grid.cols);
@@ -2716,6 +2718,15 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
         let inside = a == b;
         (v, inside)
     };
+    // a sector without targets answers for nothing: each sector's bins serve only its own
+    let mut wanted = vec![!sparse; nsec];
+    if sparse {
+        for &(r, c) in cells {
+            let th = ang.vertex(r, c).unwrap_or_else(|| (r as f64 - s.ve).atan2(c as f64 - s.ue));
+            wanted[sec_of(th)] = true;
+        }
+    }
+    let wanted = &wanted;
     // blocks routed to sectors, by ring (nearest point less a hair)
     type SBlock = (usize, usize, Option<(f64, f64, f64)>);
     let mut sblocks: Vec<Vec<Vec<SBlock>>> = (0..nsec).map(|_| (0..n_rings).map(|_| Vec::new()).collect()).collect();
@@ -2818,6 +2829,9 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
         .into_par_iter()
         .map(|k| {
             let t_sec = std::time::Instant::now();
+            if !wanted[k] {
+                return (Vec::new(), Vec::new(), 0.0);
+            }
             let (a, b) = (base + k as f64 * width - SEC_MARGIN, base + (k + 1) as f64 * width + SEC_MARGIN);
             let mut bins = SBins::new(a, b, scale);
             let mut cbuck: Vec<Vec<(u64, usize)>> = (0..n_rings).map(|_| Vec::new()).collect();
@@ -3012,6 +3026,18 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
         ve_x,
         ze_x,
     };
+    let limits = Limits::new(grid, opts, || Observer {
+        ue,
+        ve,
+        e_ue: s.e_ue,
+        e_ve: s.e_ve,
+        ue_x: s.ue_x.clone(),
+        ve_x: s.ve_x.clone(),
+        ze,
+        e_ze: s.e_ze,
+        ze_x: Some(s.ze_x.clone()),
+        snapped: false,
+    })?;
     lap.lap("observer");
     let (rows, cols) = (grid.rows, grid.cols);
     let mut cells: Vec<(i64, i64)> = Vec::with_capacity(rows * cols);
@@ -3024,6 +3050,10 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                 if !within(&s, r as i64, c as i64, max) {
                     continue;
                 }
+            }
+            // a filtered cell is no target, but its terrain still blocks
+            if limits.as_ref().is_some_and(|l| !l.admits(grid.at(r, c), r as i64, c as i64)) {
+                continue;
             }
             cells.push((r as i64, c as i64));
         }
@@ -3056,7 +3086,7 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
     let fits = (rows as u64 + 1) * (cols as u64 + 1) < (1u64 << 40)
         && ((((rows * rows + cols * cols) as f64).sqrt() / RING) as u64 + 4) < (1u64 << 24);
     if mode == Mode::Sector && fits {
-        sector_phase(grid, &s, &pyr, &cells, &mut seen, opts.observer_height);
+        sector_phase(grid, &s, &pyr, &cells, &mut seen, opts.observer_height, limits.is_some());
     } else if mode == Mode::Horizon && fits {
         horizon_phase(grid, &s, &pyr, &cells, &mut seen);
     } else {

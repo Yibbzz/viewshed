@@ -160,7 +160,7 @@ def test_every_elevation_on_tied_terrain(surface, el, curve):
     for steep in (-1, 0, 1):
         for step in (-2.0 ** -40, 0.0, 2.0 ** -40):
             z = steep * d + kd + step * (d > 0)
-            z = np.where(d == np.round(d), z, np.nan)      # exact ties only
+            z = np.where((d == np.round(d)) | (d < 2), z, np.nan)  # exact ties, ground underfoot
             # the target is z + 100 - drop, the eye z[7, 7] + 100 = 100
             args = (z, gt, (7.5, 7.5), 100.0, 100.0)
             got = viewshed.viewshed(*args, elevation=el, surface=surface, **curve)

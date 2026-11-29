@@ -39,11 +39,17 @@ fn viewshed_py<'py>(
     refraction: f64,
     earth_radius: f64,
     surface_name: &str,
+    min_distance: f64,
+    azimuth: Option<(f64, f64)>,
+    elevation: Option<(f64, f64)>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let opts = Options {
         observer_height,
         target_height,
         max_distance,
+        min_distance,
+        azimuth,
+        elevation,
         surface: surface(surface_name)?,
         curvature,
         refraction,
@@ -77,6 +83,7 @@ fn reverse_viewshed_py<'py>(
         curvature,
         refraction,
         earth_radius,
+        ..Options::default()
     };
     mask(py, dem, transform, x, y, &opts, vs::reverse_viewshed)
 }
@@ -280,11 +287,12 @@ fn cumulative_py<'py>(
     refraction: f64,
     earth_radius: f64,
     surface_name: &str,
+    min_distance: f64,
 ) -> PyResult<Bound<'py, PyAny>> {
     let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
     let z = dem.as_slice()?;
     let obs: Vec<Point> = observers.into_iter().map(|(x, y, height)| Point { x, y, height }).collect();
-    let opts = Options { target_height, max_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
+    let opts = Options { target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
     let counts = py
         .detach(|| {
             let grid = Grid::new(z, rows, cols, transform)?;
@@ -310,10 +318,11 @@ fn visibility_index_py<'py>(
     refraction: f64,
     earth_radius: f64,
     surface_name: &str,
+    min_distance: f64,
 ) -> PyResult<(Bound<'py, PyAny>, usize)> {
     let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
     let z = dem.as_slice()?;
-    let opts = Options { observer_height, target_height, max_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius };
+    let opts = Options { observer_height, target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
     let (frac, k) = py
         .detach(|| {
             let grid = Grid::new(z, rows, cols, transform)?;

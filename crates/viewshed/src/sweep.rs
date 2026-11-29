@@ -42,8 +42,10 @@ use std::cmp::Ordering;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
+use num_rational::BigRational;
 use rayon::prelude::*;
 
+use crate::limits::{Limits, Observer};
 use crate::{Error, Grid, Options};
 
 /// Directions in doubled index units (so corners are integers), y pointing north.
@@ -336,6 +338,18 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
     let (r0, r1) = reach.map_or((0, rows - 1), |k| ((rv - k).max(0), (rv + k).min(rows - 1)));
     let (c0, c1) = reach.map_or((0, cols - 1), |k| ((cv - k).max(0), (cv + k).min(cols - 1)));
 
+    let limits = Limits::new(grid, opts, || Observer {
+        ue: cv as f64,
+        ve: rv as f64,
+        e_ue: 0.0,
+        e_ve: 0.0,
+        ue_x: BigRational::from_integer(cv.into()),
+        ve_x: BigRational::from_integer(rv.into()),
+        ze: eye,
+        e_ze: f64::EPSILON * eye.abs(),
+        ze_x: BigRational::from_float(zv).zip(BigRational::from_float(opts.observer_height)).map(|(z, h)| z + h),
+        snapped: true,
+    })?;
     let max_d = opts.max_distance;
     let drop = opts.drop_factor();
     let make = |r: i64, c: i64| -> Cell {
@@ -409,7 +423,11 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                 2 => tree.insert(cell.ring as usize, ev.cell, &cells),
                 0 => tree.remove(cell.ring as usize, ev.cell, &cells),
                 _ => {
-                    let idx = ((rv + cell.dr as i64) * cols + cv + cell.dc as i64) as usize;
+                    let (r, c) = (rv + cell.dr as i64, cv + cell.dc as i64);
+                    let idx = (r * cols + c) as usize;
+                    if limits.as_ref().is_some_and(|l| !l.admits(grid.z[idx], r, c)) {
+                        continue;
+                    }
                     let key = cell.key();
                     let dist = (key as f64).sqrt() * res;
                     let mut target = Target {
@@ -425,7 +443,8 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
             }
         }
     });
-    out[(rv * cols + cv) as usize].store(true, AtomicOrdering::Relaxed);
+    let own = limits.map_or(true, |l| l.admits(zv, rv, cv));
+    out[(rv * cols + cv) as usize].store(own, AtomicOrdering::Relaxed);
     Ok(out.into_iter().map(AtomicBool::into_inner).collect())
 }
 

@@ -33,6 +33,7 @@ use std::fmt;
 mod bilinear;
 mod fresnel;
 mod horizon;
+mod limits;
 mod los;
 mod multi;
 mod shadow;
@@ -104,6 +105,14 @@ pub enum Error {
     InvalidStride,
     /// A sky view factor or openness with 0 directions.
     InvalidAzimuthCount,
+    /// A minimum distance that isn't a finite number >= 0.
+    InvalidMinDistance,
+    /// An azimuth limit that isn't finite.
+    InvalidAzimuthRange,
+    /// Elevation limits that aren't -90 <= low <= high <= 90.
+    InvalidElevationRange,
+    /// `min_distance`, `azimuth` or `elevation` set for a reverse viewshed.
+    LimitsNotSupported,
 }
 
 impl fmt::Display for Error {
@@ -132,6 +141,10 @@ impl fmt::Display for Error {
             Error::Observer { index, error } => write!(f, "observer {index}: {error}"),
             Error::InvalidStride => write!(f, "stride must be at least 1"),
             Error::InvalidAzimuthCount => write!(f, "the number of directions must be at least 1"),
+            Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
+            Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
+            Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
+            Error::LimitsNotSupported => write!(f, "min_distance, azimuth and elevation limits are not supported for reverse viewsheds"),
         }
     }
 }
@@ -233,6 +246,22 @@ pub struct Options {
     pub target_height: f64,
     /// Horizontal distance limit; cells beyond it are not visible.
     pub max_distance: Option<f64>,
+    /// Cells nearer than this are not visible (0, the default: no limit). Like the two limits
+    /// below, it only filters target cells: nearer ground still blocks the view.
+    pub min_distance: f64,
+    /// Only cells in the sector from `start` clockwise to `end`, degrees clockwise from grid
+    /// north, edges included; it may wrap past north, e.g. `(330.0, 30.0)`. `end - start >=
+    /// 360` means every direction; otherwise start and end equal modulo 360 mean that one
+    /// direction. Exact for the edges' float direction vectors (multiples of 45 degrees are
+    /// exact); directions are taken from the observer to the cell centre. The cell whose
+    /// centre is the observer has no azimuth and always passes.
+    pub azimuth: Option<(f64, f64)>,
+    /// Only cells whose target point (surface + `target_height`, after the curvature drop) is
+    /// seen from the eye at an angle in `low..=high`, degrees above the horizontal, in
+    /// [-90, 90]. A low of -90 or a high of 90 doesn't limit that end. Exact for the limits'
+    /// float tangents (0 and ±45 degrees are exact). The cell whose centre is the observer
+    /// has no elevation and always passes.
+    pub elevation: Option<(f64, f64)>,
     pub surface: Surface,
     /// Lower every point by the earth's curvature as seen from the observer:
     /// `d^2 / (2 R) * (1 - refraction)` at horizontal distance `d`, the usual
@@ -256,6 +285,9 @@ impl Default for Options {
             observer_height: 1.6,
             target_height: 0.0,
             max_distance: None,
+            min_distance: 0.0,
+            azimuth: None,
+            elevation: None,
             surface: Surface::default(),
             curvature: true,
             refraction: 0.13,
@@ -336,8 +368,13 @@ pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>
 ///   most one line of sight per cell.
 ///
 /// No-data cells are `false`. Errors as for [`viewshed`], with the target in the
-/// observer's place (outside the raster, or no height data under it).
+/// observer's place (outside the raster, or no height data under it). The limits
+/// `min_distance`, `azimuth` and `elevation` describe an observer's field of view and
+/// aren't supported here: setting one is [`Error::LimitsNotSupported`].
 pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    if limits::any(opts) {
+        return Err(Error::LimitsNotSupported);
+    }
     match opts.surface {
         Surface::Bilinear => {
             let swapped = Options {
