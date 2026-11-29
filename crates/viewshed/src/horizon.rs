@@ -37,11 +37,16 @@ pub struct HorizonOptions {
     pub curvature: bool,
     pub refraction: f64,
     pub earth_radius: f64,
+    /// Horizontal distance limit, in the raster's units (as [`Options::max_distance`](crate::Options)):
+    /// only ground within it (inclusive) counts. `None`: unlimited. Not > 0 (0, negative, NaN):
+    /// nothing lies within it, so every cell with data gets -90. The curvature drop still uses the
+    /// true distance.
+    pub max_distance: Option<f64>,
 }
 
 impl Default for HorizonOptions {
     fn default() -> Self {
-        HorizonOptions { target_height: 0.0, curvature: true, refraction: 0.13, earth_radius: MEAN_EARTH_RADIUS }
+        HorizonOptions { target_height: 0.0, curvature: true, refraction: 0.13, earth_radius: MEAN_EARTH_RADIUS, max_distance: None }
     }
 }
 
@@ -70,7 +75,13 @@ pub fn horizon_rise_vec(grid: &Grid, v: [f64; 2], opts: &HorizonOptions) -> Resu
     if k < 0.0 || !k.is_finite() {
         return Err(Error::UnsupportedRefraction);
     }
-    Ok(H::new(grid, dx, dy, k, opts.target_height).run())
+    if let Some(rmax) = opts.max_distance {
+        if !(rmax > 0.0) {
+            // nothing within the limit: -inf (nothing ahead) on every cell with data
+            return Ok(grid.z.iter().map(|v| if v.is_nan() { f64::NAN } else { f64::NEG_INFINITY }).collect());
+        }
+    }
+    Ok(H::new(grid, dx, dy, k, opts.target_height, opts.max_distance).run())
 }
 
 struct H<'a> {
@@ -95,6 +106,12 @@ struct H<'a> {
     force_fallback: bool,
     /// test hook (VIEWSHED_HORIZON_EXACT_ALL, with the above): the fallback's rational branch for all
     force_exact: bool,
+    /// distance cut (max_distance R > 0): the exact cut s* = R / (res L) on the ray parameter lies in
+    /// [smax_lo, smax_hi] (floats; infinite without a cut); rmax = R
+    cut: bool,
+    rmax: f64,
+    smax_lo: f64,
+    smax_hi: f64,
     /// lateral detrend of the hull points (VIEWSHED_HORIZON_NODETREND turns it off: tests, timing)
     detrend: bool,
     /// prune ties within tol/2 (VIEWSHED_HORIZON_NOTIE turns it off)
@@ -111,9 +128,17 @@ struct Ent {
 }
 
 impl<'a> H<'a> {
-    fn new(grid: &'a Grid<'a>, dx: f64, dy: f64, k: f64, th: f64) -> H<'a> {
+    fn new(grid: &'a Grid<'a>, dx: f64, dy: f64, k: f64, th: f64, max_distance: Option<f64>) -> H<'a> {
         let res = grid.res();
         let l2 = dx * dx + dy * dy;
+        // s* = R / (res sqrt(L^2)): a few roundings (rel. error <= ~5U) inside the ERR (64U) margins
+        let (smax_lo, smax_hi) = match max_distance {
+            Some(rm) if rm.is_finite() => {
+                let sf = rm / (res * l2.sqrt());
+                (down(sf * (1.0 - ERR)), up(sf * (1.0 + ERR)))
+            }
+            _ => (f64::INFINITY, f64::INFINITY),
+        };
         let (rows, cols) = (grid.rows as i64, grid.cols as i64);
         let span = (rows + cols + 4) as f64 * (dx.abs() + dy.abs());
         let zmax = grid.z.iter().filter(|v| !v.is_nan()).fold(0.0f64, |m, v| m.max(v.abs())) + th;
@@ -139,6 +164,10 @@ impl<'a> H<'a> {
             force_exact: std::env::var("VIEWSHED_HORIZON_EXACT_ALL").is_ok(),
             detrend: std::env::var("VIEWSHED_HORIZON_NODETREND").is_err(),
             tie: std::env::var("VIEWSHED_HORIZON_NOTIE").is_err(),
+            cut: smax_hi.is_finite(),
+            rmax: max_distance.unwrap_or(f64::INFINITY),
+            smax_lo,
+            smax_hi,
         };
         h.stencil = h.dda(0, 0, h.s_loc, false);
         h
@@ -258,6 +287,13 @@ impl<'a> H<'a> {
         }
         let Some((s1, s2)) = self.stretch(r, c, r0, c0) else { return NONE };
         let es = 4.0 * U * s1.abs().max(s2.abs()) + 1e-300;
+        // distance cut: the true stretch starts at >= s1 - es; beyond smax_hi >= s* nothing counts
+        if s1 - es > self.smax_hi {
+            return NONE;
+        }
+        // upper bounds over [lo_e, min(s2 + es, smax_hi)] (a superset of the stretch within the cut),
+        // lower bounds at points <= min(s2 - es, smax_lo) (certainly inside both)
+        let (s2_hi, s2_lo) = ((s2 + es).min(self.smax_hi), (s2 - es).min(self.smax_lo));
         let (dx, dy) = (self.dx, self.dy);
         let [z00, z01, z10, z11] = zc;
         let (g01, g10, e3) = (z01 - z00, z10 - z00, z00 - z01 - z10 + z11);
@@ -302,12 +338,12 @@ impl<'a> H<'a> {
             // rounding error by s)
             let al = e3 * dx * dy - self.curv;
             let ea = ERR * (e3.abs() * (dx * dy).abs() + self.curv);
-            let hi_e = s2 + es;
+            let hi_e = s2_hi;
             let vhi = up((b0 + eb0).max(b0 + al * hi_e + eb0 + ea * hi_e + ERR * (al * hi_e).abs()));
-            if s2 <= 4.0 * es {
+            if s2_lo <= 3.0 * es {
                 return (f64::NEG_INFINITY, vhi);
             }
-            let ihi = s2 - es;
+            let ihi = s2_lo;
             let vlo = down((b0 - eb0).max(b0 + al * ihi - eb0 - ea * ihi - ERR * (al * ihi).abs()));
             return (vlo, vhi);
         }
@@ -331,7 +367,7 @@ impl<'a> H<'a> {
             if lo > 0.0 { sm } else { hi }
         };
         // upper bound over the enlarged stretch (a superset)
-        let (lo_e, hi_e) = ((s1 - es).max(0.0), s2 + es);
+        let (lo_e, hi_e) = ((s1 - es).max(0.0), s2_hi);
         let (fh, eh) = f_at(hi_e);
         let mut vhi = up(fh + eh);
         if lo_e > 0.0 {
@@ -384,11 +420,11 @@ impl<'a> H<'a> {
                 vhi = vhi.max(interior);
             }
         }
-        // lower bound at points certainly inside the stretch
-        if s2 - s1 <= 4.0 * es {
+        // lower bound at points certainly inside the stretch (and the cut)
+        if s2_lo - s1 <= 3.0 * es {
             return (f64::NEG_INFINITY, vhi); // near-degenerate: existence not certain
         }
-        let (ilo, ihi) = (s1 + es, s2 - es);
+        let (ilo, ihi) = (s1 + es, s2_lo);
         let (fh, eh) = f_at(ihi);
         let mut vlo = down(fh - eh);
         if s1 > 0.0 {
@@ -601,6 +637,9 @@ impl<'a> H<'a> {
         qs.sort_unstable_by(|x, y| y.0.total_cmp(&x.0));
         let mut out = Vec::with_capacity(qs.len());
         let mut jj = 0usize;
+        // distance cut: entries [0, j0) lie wholly beyond s* (stored a_min > a_T + s* L^2, rounded so
+        // that it is certain); only skipped, never needed for soundness of what is kept
+        let mut j0 = 0usize;
         let mut stack: Vec<(usize, usize, usize)> = Vec::new();
         let mut prev = (i64::MIN, i64::MIN);
         for &(q, i) in &qs {
@@ -608,6 +647,17 @@ impl<'a> H<'a> {
                 jj += 1;
             }
             let (r, c) = ((i as i64) / cols, (i as i64) % cols);
+            if self.cut {
+                let at = self.a_of(c as f64, r as f64);
+                // a on T's ray = a_T + s L^2; fl(a_T) within e_a, fl(L^2) rel. 2U
+                let far = up(at + up(self.smax_hi * self.l2 * (1.0 + 4.0 * U)) + self.e_a + ERR * at.abs());
+                while j0 > 0 && ents[j0 - 1].amin <= far {
+                    j0 -= 1;
+                }
+                while j0 < m && ents[j0].amin > far {
+                    j0 += 1;
+                }
+            }
             let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
             let mut arg = (i64::MIN, i64::MIN);
             let take = |r0: i64, c0: i64, lo: &mut f64, hi: &mut f64, arg: &mut (i64, i64)| {
@@ -632,7 +682,7 @@ impl<'a> H<'a> {
                 }
             }
             if self.check {
-                self.check_cover(r, c, &ents[..jj]);
+                self.check_cover(r, c, &ents[j0.min(jj)..jj]);
             }
             let zt = self.grid.z[i as usize] + self.th;
             let at = self.a_of(c as f64, r as f64);
@@ -648,7 +698,7 @@ impl<'a> H<'a> {
                 stack.clear();
                 stack.push((1, 0, p2));
                 while let Some((nd, nlo, nhi)) = stack.pop() {
-                    if nlo >= jj || hr[nd].0 == hr[nd].1 {
+                    if nlo >= jj || nhi <= j0 || hr[nd].0 == hr[nd].1 {
                         continue;
                     }
                     if lo > f64::NEG_INFINITY {
@@ -720,7 +770,7 @@ impl<'a> H<'a> {
     fn check_cover(&self, r: i64, c: i64, qual: &[Ent]) {
         let local: BTreeSet<(i64, i64)> = self.stencil.iter().map(|&(dr, dc)| (r + dr, c + dc)).collect();
         let q: BTreeSet<(i64, i64)> = qual.iter().map(|e| (e.r0 as i64, e.c0 as i64)).collect();
-        for (cy, cx) in self.dda(r, c, f64::INFINITY, true) {
+        for (cy, cx) in self.dda(r, c, self.smax_hi + 2.0, true) {
             for a in -1..=1 {
                 for b in -1..=1 {
                     let (r0, c0) = (cy + a, cx + b);
@@ -728,7 +778,7 @@ impl<'a> H<'a> {
                         continue;
                     }
                     if let Some((s1, s2)) = self.stretch(r, c, r0, c0) {
-                        if s2 > s1 + 1e-9 {
+                        if s2.min(self.smax_lo) > s1 + 1e-9 {
                             assert!(local.contains(&(r0, c0)) || q.contains(&(r0, c0)),
                                 "VIEWSHED_HORIZON_CHECK: patch ({r0}, {c0}) on ({r}, {c})'s ray at s {s1}..{s2} is neither local nor a qualifying entry");
                         }
@@ -744,8 +794,21 @@ impl<'a> H<'a> {
         let q = |v: f64| BigRational::from_float(v).expect("finite");
         let int = |v: i64| BigRational::from_integer(BigInt::from(v));
         let (dxq, dyq) = (q(self.dx), q(self.dy));
+        // distance cut in rationals: s <= s* iff s^2 L^2 res^2 <= R^2; s* bracketed by floats
+        // [slo, shi] (checked here, widened by ulps if the float margins ever fell short)
+        let k2 = (&dxq * &dxq + &dyq * &dyq) * q(self.res) * q(self.res);
+        let r2 = if self.cut { q(self.rmax) * q(self.rmax) } else { BigRational::zero() };
+        let (mut slo, mut shi) = (self.smax_lo, self.smax_hi);
+        if self.cut {
+            while q(slo) * q(slo) * &k2 > r2 {
+                slo = next_dn(slo);
+            }
+            while q(shi) * q(shi) * &k2 < r2 {
+                shi = next_upf(shi);
+            }
+        }
         let mut cand = BTreeSet::new();
-        for (cy, cx) in self.dda(r, c, f64::INFINITY, true) {
+        for (cy, cx) in self.dda(r, c, self.smax_hi + 2.0, true) {
             for a in -1..=1 {
                 for b in -1..=1 {
                     if self.inside(cy + a, cx + b) {
@@ -755,7 +818,8 @@ impl<'a> H<'a> {
             }
         }
         let (mut lo_all, mut hi_all) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-        let mut stretches: Vec<(i64, i64, BigRational, BigRational)> = Vec::new();
+        // (patch, lo, hi, clipped): the exact stretch is [lo, hi], or [lo, s*] when clipped (s* < hi)
+        let mut stretches: Vec<(i64, i64, BigRational, BigRational, bool)> = Vec::new();
         for (r0, c0) in cand {
             if self.corners(r0, c0).iter().any(|v| v.is_nan()) {
                 continue;
@@ -783,28 +847,45 @@ impl<'a> H<'a> {
             if !meets || hi <= lo {
                 continue;
             }
+            let clipped = if self.cut {
+                if lo.is_positive() && &lo * &lo * &k2 >= r2 {
+                    continue; // starts at or beyond s*: no positive length within the cut
+                }
+                &hi * &hi * &k2 > r2
+            } else {
+                false
+            };
             // positive length certain (decided in rationals): the certified enclosure of patch_iv,
             // whose lower bound is -inf only for near-degenerate stretches; for those (now known to
             // exist) a lower bound is f at a float point within an ulp of the exact stretch, minus
             // |f'| times that distance
             let (mut vl, vh) = self.patch_iv(r, c, r0, c0);
             if vl == f64::NEG_INFINITY {
-                let mid = (&lo + &hi) / int(2);
-                let sm = rat_to_f64(&mid);
-                vl = self.value_near(r, c, r0, c0, sm);
+                // a point certainly inside: the stretch's midpoint, or with a clip the midpoint of
+                // [lo, slo] (slo <= s*); if the stretch starts within (slo, s*], vl stays -inf and the
+                // cell goes to the exact branch below
+                let end = if clipped { q(slo) } else { hi.clone() };
+                if end > lo {
+                    let sm = rat_to_f64(&((&lo + &end) / int(2)));
+                    vl = self.value_near(r, c, r0, c0, sm);
+                }
             }
             lo_all = lo_all.max(vl);
             hi_all = hi_all.max(vh);
-            stretches.push((r0, c0, lo, hi));
+            stretches.push((r0, c0, lo, hi, clipped));
         }
         if self.force_exact || hi_all > lo_all + self.tol(lo_all) || (lo_all == f64::NEG_INFINITY && hi_all > f64::NEG_INFINITY) {
             // not expected (local errors are ~1e-10 res at most), but certified anyway: every
             // patch's sup in rational arithmetic, bracketed between adjacent floats
             assert!(!self.check || self.force_exact, "VIEWSHED_HORIZON_CHECK: fallback enclosure wider than the tolerance at ({r}, {c}): [{lo_all:e}, {hi_all:e}]");
-            let mut best = f64::NEG_INFINITY;
-            for (r0, c0, lo, hi) in &stretches {
-                best = best.max(self.exact_patch_sup(r, c, *r0, *c0, lo, hi));
+            let (mut best, mut best_hi) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for (r0, c0, lo, hi, clipped) in &stretches {
+                let (vl, vh) = if *clipped { self.exact_patch_sup_cut(r, c, *r0, *c0, lo) } else { self.exact_patch_sup(r, c, *r0, *c0, lo, hi) };
+                best = best.max(vl);
+                best_hi = best_hi.max(vh);
             }
+            // certified: best <= the sup <= best_hi, and each patch's bracket is within the tolerance
+            assert!(!self.check || best_hi <= best || best_hi <= best + self.tol(best), "VIEWSHED_HORIZON_CHECK: exact bracket too wide at ({r}, {c}): {best:e} vs {best_hi:e}");
             return best;
         }
         if lo_all < 0.0 && hi_all >= 0.0 {
@@ -817,7 +898,8 @@ impl<'a> H<'a> {
     /// rationals: endpoint values (the s -> 0 limit B when lo = 0 and C = 0), and the vertex
     /// B - 2 sqrt(A C) when A < 0, C < 0 and C / A lies in (lo^2, hi^2), with sqrt(A C) bracketed by a
     /// float q, q^2 <= A C <= next_up(q)^2. Returns a float lower bound within ~2 ulps of the sup.
-    fn exact_patch_sup(&self, r: i64, c: i64, r0: i64, c0: i64, lo: &BigRational, hi: &BigRational) -> f64 {
+    /// The closed form's exact coefficients (A, B, C) for patch (r0, c0) seen from T = (r, c).
+    fn exact_coeffs(&self, r: i64, c: i64, r0: i64, c0: i64) -> (BigRational, BigRational, BigRational) {
         let q = |v: f64| BigRational::from_float(v).expect("finite");
         let int = |v: i64| BigRational::from_integer(BigInt::from(v));
         let [z00, z01, z10, z11] = self.corners(r0, c0).map(q);
@@ -829,6 +911,38 @@ impl<'a> H<'a> {
         let a = &e3 * &dx * &dy - &curv;
         let b = (&z01 - &z00) * &dx + (&z10 - &z00) * &dy + &e3 * (&u0 * &dy + &v0 * &dx);
         let cc = &z00 + (&z01 - &z00) * &u0 + (&z10 - &z00) * &v0 + &e3 * &u0 * &v0 - q(self.at(r, c)) - q(self.th);
+        (a, b, cc)
+    }
+
+    /// The vertex value B - 2 sqrt(A C) bracketed between floats (lower, upper), if A < 0, C < 0 and
+    /// the vertex s^2 = C / A satisfies lo^2 < s^2 < s2max (s2max: the stretch end squared).
+    fn exact_vertex(a: &BigRational, b: &BigRational, cc: &BigRational, lo: &BigRational, s2max: &BigRational) -> Option<(f64, f64)> {
+        let q = |v: f64| BigRational::from_float(v).expect("finite");
+        let two = BigRational::from_integer(BigInt::from(2));
+        if !(a.is_negative() && cc.is_negative()) {
+            return None;
+        }
+        let m = cc / a;
+        if !(lo * lo < m && m < *s2max) {
+            return None;
+        }
+        let ac = a * cc;
+        let mut qf = rat_to_f64(&ac).sqrt();
+        while q(qf) * q(qf) > ac {
+            qf = next_dn(qf);
+        }
+        while q(next_upf(qf)) * q(next_upf(qf)) < ac {
+            qf = next_upf(qf);
+        }
+        // sqrt(AC) in [qf, next_up(qf)]
+        Some((bracket_lo(&(b - &two * q(next_upf(qf)))), bracket_hi(&(b - &two * q(qf)))))
+    }
+
+    /// The sup of A s + B + C / s over the exact stretch [lo, hi] (lo = 0 only for own patches), in
+    /// rationals, as floats (lower, upper) around it: endpoint values (the s -> 0 limit B when lo = 0
+    /// and C = 0) and the vertex.
+    fn exact_patch_sup(&self, r: i64, c: i64, r0: i64, c0: i64, lo: &BigRational, hi: &BigRational) -> (f64, f64) {
+        let (a, b, cc) = self.exact_coeffs(r, c, r0, c0);
         let f = |s: &BigRational| &a * s + &b + &cc / s;
         let mut vals: Vec<BigRational> = vec![f(hi)];
         if lo.is_positive() {
@@ -836,27 +950,78 @@ impl<'a> H<'a> {
         } else if cc.is_zero() {
             vals.push(b.clone());
         }
-        let mut best = f64::NEG_INFINITY;
+        let (mut vl, mut vh) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         for v in &vals {
-            best = best.max(bracket_lo(v));
+            vl = vl.max(bracket_lo(v));
+            vh = vh.max(bracket_hi(v));
         }
-        if a.is_negative() && cc.is_negative() {
-            let m = &cc / &a;
-            if lo * lo < m && m < hi * hi {
-                let ac = &a * &cc;
-                let mut qf = rat_to_f64(&ac).sqrt();
-                while q(qf) * q(qf) > ac {
-                    qf = next_dn(qf);
-                }
-                while q(next_upf(qf)) * q(next_upf(qf)) < ac {
-                    qf = next_upf(qf);
-                }
-                // sqrt(AC) in [qf, next_up(qf)]: the vertex value is >= B - 2 next_up(qf)
-                let v = &b - int(2) * q(next_upf(qf));
-                best = best.max(bracket_lo(&v));
+        if let Some((xl, xh)) = Self::exact_vertex(&a, &b, &cc, lo, &(hi * hi)) {
+            vl = vl.max(xl);
+            vh = vh.max(xh);
+        }
+        (vl, vh)
+    }
+
+    /// As exact_patch_sup over [lo, s*], s* = R / (res L) (irrational in general; review 2026-11-24):
+    /// s*^2 = R^2 / (res^2 L^2) is rational (the vertex test is exact), and f(s*) = A s* + B + C / s* is
+    /// bracketed by bracketing L = sqrt(L^2) between rationals (A s and C / s are monotone in s, so
+    /// their extremes over the s* bracket are at its ends); the bracket is narrowed by bisection until
+    /// the result is within the tolerance.
+    fn exact_patch_sup_cut(&self, r: i64, c: i64, r0: i64, c0: i64, lo: &BigRational) -> (f64, f64) {
+        let q = |v: f64| BigRational::from_float(v).expect("finite");
+        let two = BigRational::from_integer(BigInt::from(2));
+        let (a, b, cc) = self.exact_coeffs(r, c, r0, c0);
+        let (dx, dy) = (q(self.dx), q(self.dy));
+        let l2 = &dx * &dx + &dy * &dy;
+        let (rq, resq) = (q(self.rmax), q(self.res));
+        let s2 = &rq * &rq / (&resq * &resq * &l2);
+        // sqrt(L^2) between adjacent floats, then bisected in rationals as needed
+        let mut lf = rat_to_f64(&l2).sqrt();
+        while q(lf) * q(lf) > l2 {
+            lf = next_dn(lf);
+        }
+        while q(next_upf(lf)) * q(next_upf(lf)) < l2 {
+            lf = next_upf(lf);
+        }
+        let (mut llo, mut lhi) = (q(lf), q(next_upf(lf)));
+        let mut fixed: Vec<BigRational> = Vec::new();
+        if lo.is_positive() {
+            fixed.push(&a * lo + &b + &cc / lo);
+        } else if cc.is_zero() {
+            fixed.push(b.clone());
+        }
+        let vert = Self::exact_vertex(&a, &b, &cc, lo, &s2);
+        let mut iter = 0;
+        loop {
+            // s* in [R / (res lhi), R / (res llo)]
+            let (sl, sh) = (&rq / (&resq * &lhi), &rq / (&resq * &llo));
+            let (as_l, as_h) = (&a * &sl, &a * &sh);
+            let (cs_l, cs_h) = (&cc / &sl, &cc / &sh);
+            let flo = &b + if as_l < as_h { &as_l } else { &as_h } + if cs_l < cs_h { &cs_l } else { &cs_h };
+            let fhi = &b + if as_l > as_h { &as_l } else { &as_h } + if cs_l > cs_h { &cs_l } else { &cs_h };
+            let (mut vl, mut vh) = (bracket_lo(&flo), bracket_hi(&fhi));
+            for v in &fixed {
+                vl = vl.max(bracket_lo(v));
+                vh = vh.max(bracket_hi(v));
             }
+            if let Some((xl, xh)) = vert {
+                vl = vl.max(xl);
+                vh = vh.max(xh);
+            }
+            if !vl.is_finite() || vh <= vl + self.tol(vl) || iter >= 200 {
+                return (vl, vh);
+            }
+            // narrow L's bracket: bisect (several steps per round)
+            for _ in 0..16 {
+                let mid = (&llo + &lhi) / &two;
+                if &mid * &mid <= l2 {
+                    llo = mid;
+                } else {
+                    lhi = mid;
+                }
+            }
+            iter += 1;
         }
-        best
     }
 
     /// A certified lower bound on f at the exact stretch point nearest to the float s (within one
@@ -903,6 +1068,11 @@ fn bracket_lo(x: &BigRational) -> f64 {
         f = next_dn(f);
     }
     f
+}
+
+/// The smallest float >= x.
+fn bracket_hi(x: &BigRational) -> f64 {
+    -bracket_lo(&-x)
 }
 
 fn rat_to_f64(x: &BigRational) -> f64 {
