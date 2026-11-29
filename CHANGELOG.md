@@ -8,7 +8,10 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - **Sky view factor and openness.** `viewshed.sky_view_factor(dem, transform, kind="visible_sky"|"isotropic", azimuths=32, ...)` and `viewshed.openness(dem, transform, kind="positive"|"negative", azimuths=32, ...)` in Python; `viewshed::sky_view_factor` and `viewshed::openness` in Rust. Exact per-direction horizons aggregated over K azimuths (default 32). `horizon_map` now accepts `max_distance` to limit the search radius.
 - **Fresnel clearance.** `viewshed.fresnel_clearance(dem, transform, a, b, frequency, ...)` in Python and `viewshed::fresnel_clearance` in Rust compute the worst clearance of a radio link through the first Fresnel zone. Exact on the bilinear surface, certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value.
 
+- **Progress and cancelling for many observers.** `viewshed.cumulative` and `viewshed.visibility_index` take `progress=`, called as `progress(done, total)` on the calling thread: `done` increases from call to call and ends at `total` (values can be skipped). Returning `False` stops the run and raises the new `viewshed.Cancelled` (a `RuntimeError`); an exception stops it and propagates; Ctrl-C stops it, with or without a callback. Stopping waits for the observers in flight (at most one per core). In Rust: `cumulative_with_progress` and `visibility_index_with_progress`, and `Error::Cancelled`.
+
 ### Changed
+- `cumulative` and `visibility_index` with a `max_distance` cost each observer its own window only, in time and memory, instead of the whole raster; without one, memory is bounded by the number of threads (one shared array of counts, at most one viewshed in flight per thread). The results are identical, to the bit, to the sum of whole-raster viewsheds. Of several bad observers the lowest index is always the one reported.
 - README: corrected the comparison with GRASS `r.horizon`, which rotates its directions by the grid convergence.
 
 ### Breaking (Rust only)

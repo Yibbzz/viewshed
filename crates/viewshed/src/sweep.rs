@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use rayon::prelude::*;
 
-use crate::{Error, Grid, Options};
+use crate::{Error, Grid, Options, Window};
 
 /// Directions in doubled index units (so corners are integers), y pointing north.
 pub(crate) type Dir = (i64, i64);
@@ -317,6 +317,20 @@ fn gradient_at(cell: &Cell, theta: f64) -> f64 {
 }
 
 pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    let (win, seen) = viewshed_window(grid, x, y, opts)?;
+    Ok(win.expand(grid, seen))
+}
+
+/// The viewshed on its own window only (the cells within `max_distance`, and the observer's
+/// cell).
+///
+/// The model isn't exact real arithmetic, so the window must not change a single float
+/// operation, and it doesn't: there is no smaller raster. Every height is read from the
+/// whole grid (so corners on the window's edge average the same four cells), every other
+/// quantity (offsets from the observer, rings, sort keys, sectors) is relative to the
+/// observer, and [`viewshed`] itself is this function. The window only decides how large
+/// an output array to allocate and where a result goes in it.
+pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
     let (rows, cols) = (grid.rows as i64, grid.cols as i64);
     let t = &grid.transform;
     let cv = ((x - t[0]) / t[1]).floor() as i64;
@@ -364,7 +378,12 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
         let p = 4.0 * k as f64 / n_sec as f64;
         (p.to_bits() & !3, p)
     };
-    let out: Vec<AtomicBool> = (0..grid.rows * grid.cols).map(|_| AtomicBool::new(false)).collect();
+    // the output holds the visited rows and columns, and always the observer's cell
+    let (wr0, wr1) = (r0.min(rv), r1.max(rv));
+    let (wc0, wc1) = (c0.min(cv), c1.max(cv));
+    let win = Window { r0: wr0 as usize, c0: wc0 as usize, rows: (wr1 - wr0 + 1) as usize, cols: (wc1 - wc0 + 1) as usize };
+    let at = |r: i64, c: i64| (r - wr0) as usize * win.cols + (c - wc0) as usize;
+    let out: Vec<AtomicBool> = (0..win.rows * win.cols).map(|_| AtomicBool::new(false)).collect();
     let th = opts.target_height;
     (0..n_sec).into_par_iter().for_each(|k| {
         let ((bs, ps), (be, pe)) = (bound(k), bound(k + 1));
@@ -409,24 +428,24 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                 2 => tree.insert(cell.ring as usize, ev.cell, &cells),
                 0 => tree.remove(cell.ring as usize, ev.cell, &cells),
                 _ => {
-                    let idx = ((rv + cell.dr as i64) * cols + cv + cell.dc as i64) as usize;
+                    let (r, c) = (rv + cell.dr as i64, cv + cell.dc as i64);
                     let key = cell.key();
                     let dist = (key as f64).sqrt() * res;
                     let mut target = Target {
                         dir: cell.dir(1),
                         key,
                         ring: cell.ring as usize,
-                        slope: (grid.z[idx] - dist * dist * drop + th - eye) / dist,
+                        slope: (grid.at(r as usize, c as usize) - dist * dist * drop + th - eye) / dist,
                         theta: None,
                         grad: 0.0,
                     };
-                    out[idx].store(!tree.blocked(&cells, &mut target), AtomicOrdering::Relaxed);
+                    out[at(r, c)].store(!tree.blocked(&cells, &mut target), AtomicOrdering::Relaxed);
                 }
             }
         }
     });
-    out[(rv * cols + cv) as usize].store(true, AtomicOrdering::Relaxed);
-    Ok(out.into_iter().map(AtomicBool::into_inner).collect())
+    out[at(rv, cv)].store(true, AtomicOrdering::Relaxed);
+    Ok((win, out.into_iter().map(AtomicBool::into_inner).collect()))
 }
 
 /// Cell (r, c) as seen from the eye at height `eye` over the centre of cell
