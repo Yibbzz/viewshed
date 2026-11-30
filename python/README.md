@@ -89,7 +89,7 @@ counts = viewshed.cumulative(dem, transform, route, observer_height=1.6)        
 vi = viewshed.visibility_index(dem, transform, stride=20, max_distance=3000.0)    # 0..1 per cell
 ```
 
-Both are exactly the sum of one viewshed per observer, on either surface model, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (4 cores, on a busy machine), 100 observers take about 10 s with the default surface and 23 s with `"bilinear"`; a visibility index with an observer on every 20th cell (2,500 observers) about 4 minutes with the default surface. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
+Both are exactly the sum of one viewshed per observer, on either surface model, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (Iowa and Kansas, 4 cores of an i5-8500T), 100 observers take about 2.3–2.6 s with the default surface and 2.7–5.8 s with `"bilinear"`. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
 
 With a `max_distance` each observer only costs the window within it, in time and in memory: the counts are one array shared by all threads, and at most one viewshed per thread is in flight, so the number of observers and the size of the raster don't multiply the memory. The result is identical to summing whole-raster viewsheds, and doesn't depend on the number of cores.
 
@@ -121,7 +121,7 @@ ratio, t = viewshed.fresnel_clearance(dem, transform, a, b, frequency=2.4e9, ret
 
 The link ends are `(x, y, height above the surface)` in metres. The result is the minimum, along the link, of the vertical clearance between the sightline and the terrain divided by the first-zone radius `sqrt(lambda d1 d2 / D)`. A ratio of 1 means the whole first zone is clear, 0.6 is the usual planning target, 0 is grazing, and a negative ratio means the terrain blocks the line itself. `t` is the position of the worst point from `a` to `b`.
 
-The calculation is exact on the bilinear surface, including curvature and refraction, and is certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value. Links run in parallel; on the mixed 2,001 × 2,001 benchmark terrain they take about 16–19 microseconds per pair on 4 cores.
+The calculation is exact on the bilinear surface, including curvature and refraction, and is certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value. Links run in parallel. Random links of up to 6 km between 30 m masts on 2,001 × 2,001 windows take about 7–8 µs each on farmland and plains (Iowa and Kansas, 10 m) and 320 µs on mountains (Alps, 30 m), averaged over 17,000–19,000 links on 4 cores of an i5-8500T.
 
 Cells may differ from square by a relative 1e-9 and are then treated as square, so compared with the true transform, errors can slightly exceed the tolerances given here.
 
