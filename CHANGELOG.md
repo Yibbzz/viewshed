@@ -13,7 +13,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - **Cropped results.** `viewshed(..., crop=True)` returns `(visible, window)`: the part of the result around every cell within `max_distance`, and its row and column slices.
 
 ### Fixed
-- `viewshed(surface="bilinear")` could hide a visible cell, or show a hidden one, when the observer was within rounding of a line of cell centres, beside an almost vertical step.
+- `viewshed(surface="bilinear")` could hide a visible cell, or show a hidden one, when the observer was within rounding of a line of cell centres, beside an almost vertical step. The sightline's exact side of the line wasn't known, but two shortcuts relied on the rounded one. Affects releases 0.1.0 to 0.4.0; very unlikely on real terrain.
 - Infinite heights are now an error in every function; some panicked on them or ignored them. No-data stays NaN.
 - `visibility_index(surface="bilinear")` failed when a cell's centre beside no-data rounded onto the no-data side. Such a cell now looks from its exact centre.
 - `viewshed` on the rviewshed model saw only the observer's cell for a `max_distance` of about 1e18 cells or more, infinity included.
