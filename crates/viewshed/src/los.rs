@@ -22,7 +22,7 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
-use crate::bilinear::{ground_exact, ifloor, rat};
+use crate::bilinear::{blocked_beside_line, ground_exact, ifloor, rat};
 use crate::ztv::MaxPyramid;
 use crate::{Error, Grid, MEAN_EARTH_RADIUS};
 
@@ -236,6 +236,13 @@ fn visible(grid: &Grid, pyr: &MaxPyramid, (pa, a): (&Point, EndF), (pb, b): (&Po
                     return false;
                 }
             }
+        }
+    }
+    if pa.x == pb.x || pa.y == pb.y {
+        let near = |p: f64| (p - p.round()).abs() <= 1e-6;
+        if (pa.x == pb.x && near(s.fu)) || (pa.y == pb.y && near(s.fv)) {
+            let e = s.exact(grid);
+            return !blocked_beside_line(grid, &e.ue, &e.ve, &e.ze, &e.du, &e.dv, &e.dz, &e.bend);
         }
     }
     true

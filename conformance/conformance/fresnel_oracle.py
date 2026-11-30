@@ -165,7 +165,14 @@ def fresnel_clearance(z, transform, a, b, frequency, curvature=False, refraction
         c0, r0 = math.floor(ue + mid * du), math.floor(ve + mid * dv)
         cs = _corners(z, r0, c0)
         if any(math.isnan(q) for q in cs):
-            continue
+            # a line of cell centres belongs to the patches on both sides of it
+            if du == 0 and ue.denominator == 1:
+                c0 -= 1
+            elif dv == 0 and ve.denominator == 1:
+                r0 -= 1
+            cs = _corners(z, r0, c0)
+            if any(math.isnan(q) for q in cs):
+                continue
         cs = tuple(F(q) for q in cs)
 
         def gap(t):

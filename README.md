@@ -170,7 +170,7 @@ iso = viewshed.sky_view_factor(dem, transform, kind="isotropic", azimuths=32)
 opn = viewshed.openness(dem, transform, kind="positive", azimuths=32)
 ```
 
-The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over the horizon elevations `H`. The isotropic factor is the diffuse sky view factor of Dozier & Frew (1990) for the local sloped surface. Positive openness is the mean of `90° - H` (Yokoyama et al. 2002); negative openness measures the terrain below the surface. The directions are evenly spaced clockwise from grid north, 32 by default. `max_distance` limits the terrain that counts.
+The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over the horizon elevations `H`. The isotropic factor is the diffuse sky view factor of Dozier & Frew (1990) for the local sloped surface, counting only sky above the horizontal and the slope's own plane: an open slope S gives `(1 + cos S) / 2`. Positive openness is the mean of `90° - H` (Yokoyama et al. 2002); negative openness measures the terrain below the surface. The directions are evenly spaced clockwise from grid north, 32 by default. `max_distance` limits the terrain that counts.
 
 At 32 directions, the azimuth-sampling error is about 5e-4 on rough mountains and 4e-5 on plains in our test windows. Exact horizons also remove the along-ray error of sampled tools: in the same study RVT's visible-sky factor was low by 0.0007–0.0094 and topocalc's by up to 0.01, mostly because those tools sample off the true ray. Computing 32 exact horizons is relatively costly (about 35 s for a 501 × 501 rough raster on 4 cores); fewer directions are faster.
 

@@ -625,6 +625,7 @@ def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
                                            r, c, target_height, drop, patches)
     visible = np.zeros(z.shape, dtype=bool)
     visible[rr, cc] = ~blocked
+    oracle.blocked_on_grid_lines(z, transform, x, y, ground, observer_height, target_height, drop, visible)
     if limits_oracle.limited(min_distance, azimuth, elevation):
         visible &= limits_oracle.bilinear_mask(z, transform, (x, y), ground, observer_height,
                                                target_height, drop, min_distance, azimuth,

@@ -23,6 +23,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - Documentation: for horizons and shadows the surface continues one cell beyond the outer cell centres, not half a cell.
 
 ### Changed
+- Bilinear viewsheds, reverse viewsheds, `intervisible` and everything built on them: a sightline exactly along a line of cell centres, with no data on one side, is now on the surface of the other side, as horizons and shadows already had it. It used to see no surface if the missing side was the one after the line, so the answer depended on how the raster was stored.
 - `cumulative` and `visibility_index` with a `max_distance` cost each observer its own window only, in time and memory, instead of the whole raster; without one, memory is bounded by the number of threads (one shared array of counts, at most one viewshed in flight per thread). The results are identical, to the bit, to the sum of whole-raster viewsheds. Of several bad observers the lowest index is always the one reported.
 - README: corrected the comparison with GRASS `r.horizon`, which rotates its directions by the grid convergence.
 

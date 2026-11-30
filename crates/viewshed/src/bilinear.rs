@@ -1183,6 +1183,80 @@ fn blocked_exact_at(grid: &Grid, s: &Setup, cell_patches: &[(i64, i64)], r: i64,
     false
 }
 
+/// A sightline from (ue, ve) exactly along a line of cell centres (du or dv is 0) belongs to the
+/// patches on both sides of it. The rest of this file, and of `los`, looks at the floor side; is it
+/// blocked where only the other side has data? There the surface is the straight line between the
+/// two cells, and the gap ze + t dz - surface + bend t^2, in rationals.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blocked_beside_line(grid: &Grid, ue: &BigRational, ve: &BigRational, ze: &BigRational, du: &BigRational, dv: &BigRational, dz: &BigRational, bend: &BigRational) -> bool {
+    let int = |k: i64| BigRational::from_integer(BigInt::from(k));
+    let (zero, one) = (BigRational::zero(), int(1));
+    // the line's fixed coordinate, and the one that runs
+    let (column, at, p, d) = match (du.is_zero(), dv.is_zero()) {
+        (true, false) if ue.is_integer() => (true, ifloor(ue), ve, dv),
+        (false, true) if ve.is_integer() => (false, ifloor(ve), ue, du),
+        _ => return false,
+    };
+    let patch = |k: i64, side: i64| if column { corners(grid, k, at - side) } else { corners(grid, at - side, k) };
+    let end = p + d;
+    let (lo, hi) = if *p < end { (p, &end) } else { (&end, p) };
+    for k in ifloor(lo)..=ifloor(hi) {
+        let other = patch(k, 1);
+        if !nodata(&patch(k, 0)) || nodata(&other) {
+            continue;
+        }
+        let (za, zb) = if column { (other.z01, other.z11) } else { (other.z10, other.z11) };
+        let (t0, t1) = ((int(k) - p) / d, (int(k + 1) - p) / d);
+        let (t0, t1) = if t0 < t1 { (t0, t1) } else { (t1, t0) };
+        let (t0, t1) = (t0.max(zero.clone()), t1.min(one.clone()));
+        if t0 >= t1 {
+            continue;
+        }
+        let slope = (rat(zb) - rat(za)) * d;
+        let g0 = ze - rat(za) - (p - int(k)) * (rat(zb) - rat(za));
+        let g1 = dz - slope;
+        let gap = |t: &BigRational| &g0 + t * &g1 + bend * t * t;
+        if gap(&t0).is_negative() || gap(&t1).is_negative() {
+            return true;
+        }
+        if bend.is_positive() {
+            let t = -&g1 / (bend * int(2));
+            if t > t0 && t < t1 && gap(&t).is_negative() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// [`blocked_beside_line`] for the cells still seen on the observer's own column and row.
+fn lines_beside_nodata(grid: &Grid, s: &Setup, seen: &mut [bool]) {
+    let (column, row) = (s.ue_x.is_integer(), s.ve_x.is_integer());
+    if !(column || row) || !grid.z.iter().any(|z| z.is_nan()) {
+        return;
+    }
+    let (u, v) = (ifloor(&s.ue_x), ifloor(&s.ve_x));
+    let (rows, cols) = (grid.rows as i64, grid.cols as i64);
+    let mut on: Vec<(i64, i64)> = Vec::new();
+    if column && (0..cols).contains(&u) && (-1..rows).any(|k| nodata(&corners(grid, k, u)) && !nodata(&corners(grid, k, u - 1))) {
+        on.extend((0..rows).map(|r| (r, u)));
+    }
+    if row && (0..rows).contains(&v) && (-1..cols).any(|k| nodata(&corners(grid, v, k)) && !nodata(&corners(grid, v - 1, k))) {
+        on.extend((0..cols).map(|c| (v, c)));
+    }
+    on.retain(|&(r, c)| seen[(r * cols + c) as usize]);
+    let hidden: Vec<(i64, i64)> = on
+        .into_par_iter()
+        .filter(|&(r, c)| {
+            let e = exact_setup(s, grid.at(r as usize, c as usize), r, c);
+            blocked_beside_line(grid, &e.ue, &e.ve, &e.ze, &e.du, &e.dv, &e.dz, &e.bend)
+        })
+        .collect();
+    for (r, c) in hidden {
+        seen[(r * cols + c) as usize] = false;
+    }
+}
+
 /// Exact bilinear ground height at the observer, None on no-data.
 ///
 /// A point on a patch edge or at a grid vertex lies in two or four patches; any of
@@ -3264,6 +3338,7 @@ fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
         }
         lap.lap("rows");
     }
+    lines_beside_nodata(grid, s, &mut seen);
     Ok(seen)
 }
 

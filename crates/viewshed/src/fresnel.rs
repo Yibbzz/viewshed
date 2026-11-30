@@ -406,15 +406,15 @@ impl<'a> Link<'a> {
                 }
                 // Upper bounds come from points certainly inside the patch: the crossings above
                 // shrunk, instead of widened, by the rounding. A link exactly along a line of
-                // cell centres belongs to the patch on the floor side, as the surface does (the
-                // other side may have no data).
-                let own_span = |p, d, k: i64, line: Option<i64>| match line {
-                    Some(l) if l == k => (f64::NEG_INFINITY, f64::INFINITY),
+                // cell centres belongs to the patch on the floor side, or to the other one if that
+                // has no data.
+                let own_span = |p, d, k: i64, line: Option<i64>, floor: [f64; 4]| match line {
+                    Some(l) if l == k || (l == k + 1 && floor.iter().any(|z| z.is_nan())) => (f64::NEG_INFINITY, f64::INFINITY),
                     Some(_) => (1.0, 0.0),
                     None => span(p, d, k as f64, -eps),
                 };
-                let (oa1, ob1) = own_span(self.fu, self.fdu, c0, self.line_u);
-                let (oa2, ob2) = own_span(self.fv, self.fdv, r0, self.line_v);
+                let (oa1, ob1) = own_span(self.fu, self.fdu, c0, self.line_u, [z01, at(r0, c0 + 2), z11, at(r0 + 1, c0 + 2)]);
+                let (oa2, ob2) = own_span(self.fv, self.fdv, r0, self.line_v, [z10, z11, at(r0 + 2, c0), at(r0 + 2, c0 + 1)]);
                 let (oa, ob) = (oa1.max(oa2).max(0.0), ob1.min(ob2).min(1.0));
                 let tp = ta;
                 let (d01, d10, e3) = (z01 - z00, z10 - z00, z00 - z01 - z10 + z11);
@@ -582,7 +582,17 @@ impl<'a> Link<'a> {
             let mid = (ta + tb) / &two;
             let c0 = ifloor(&(&a.u + &mid * &du));
             let r0 = ifloor(&(&a.v + &mid * &dv));
-            let zc = [at(r0, c0), at(r0, c0 + 1), at(r0 + 1, c0), at(r0 + 1, c0 + 1)];
+            let (mut c0, mut r0) = (c0, r0);
+            let zs = |r0: i64, c0: i64| [at(r0, c0), at(r0, c0 + 1), at(r0 + 1, c0), at(r0 + 1, c0 + 1)];
+            if zs(r0, c0).iter().any(|v| v.is_nan()) {
+                // exactly on a line of cell centres: the patch on its other side may have data
+                if du.is_zero() && a.u.is_integer() {
+                    c0 -= 1;
+                } else if dv.is_zero() && a.v.is_integer() {
+                    r0 -= 1;
+                }
+            }
+            let zc = zs(r0, c0);
             if zc.iter().any(|v| v.is_nan()) {
                 continue;
             }

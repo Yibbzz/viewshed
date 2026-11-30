@@ -33,7 +33,7 @@ import numpy as np
 
 from . import certify, limits_oracle
 
-VERSION = "bilinear-4"   # 2: earth curvature and refraction; 3: certified float decisions; 4: observer on a patch edge or vertex next to no-data
+VERSION = "bilinear-5"   # 2: earth curvature and refraction; 3: certified float decisions; 4: observer on a patch edge or vertex next to no-data; 5: sightlines along a grid line next to no-data
 
 
 def _corners(z, r0, c0):
@@ -63,9 +63,22 @@ def _segment_min(z, ue, ve, ze, du, dv, dz, ta, tb, last_th=None, bend=0):
     bend * t^2 (= drop factor * horizontal distance^2), which keeps the gap quadratic."""
     mid = (ta + tb) / 2
     c0, r0 = math.floor(ue + mid * du), math.floor(ve + mid * dv)
+    def nodata(cs):
+        return any(isinstance(v, float) and math.isnan(v) for v in cs)
+
     cs = _corners(z, r0, c0)
-    if any(isinstance(v, float) and math.isnan(v) for v in cs):
-        return None
+    if nodata(cs):
+        # a line of cell centres belongs to the patches on both sides of it: the other may have data
+        # (in floats it isn't known that the sightline is on it: blocked_on_grid_lines decides those)
+        if not isinstance(du, Fraction):
+            return None
+        if du == 0 and ue == math.floor(ue):
+            c0 -= 1
+        elif dv == 0 and ve == math.floor(ve):
+            r0 -= 1
+        cs = _corners(z, r0, c0)
+        if nodata(cs):
+            return None
 
     def gap(t):
         return ze + t * dz - _bilinear(cs, ue + t * du - c0, ve + t * dv - r0) + bend * t * t
@@ -101,6 +114,23 @@ def _blocked_exact(z, transform, x, y, ground, oh, r, c, th, drop=0.0):
         if m is not None and m < 0:
             return True
     return False
+
+
+def blocked_on_grid_lines(z, transform, x, y, ground, oh, th, drop, visible):
+    """Set to False the cells of `visible` whose sightline lies exactly along a line of cell
+    centres and is blocked there: the fast oracles know only one side of the line."""
+    if not np.isnan(z).any():
+        return
+    ue = (Fraction(x) - Fraction(transform[0])) / Fraction(transform[1]) - Fraction(1, 2)
+    ve = (Fraction(y) - Fraction(transform[3])) / Fraction(transform[5]) - Fraction(1, 2)
+    on = []
+    if ue.denominator == 1 and 0 <= ue < z.shape[1]:
+        on += [(r, int(ue)) for r in range(z.shape[0])]
+    if ve.denominator == 1 and 0 <= ve < z.shape[0]:
+        on += [(int(ve), c) for c in range(z.shape[1])]
+    for r, c in on:
+        if visible[r, c] and not (r == ve and c == ue):
+            visible[r, c] = not _blocked_exact(z, transform, x, y, ground, oh, r, c, th, drop)
 
 
 def _ground_exact(z, transform, x, y):
@@ -234,6 +264,7 @@ def viewshed(z, transform, observer, observer_height=1.6, target_height=0.0,
                 blocked = False
             visible[r, c] = not blocked
             clearance[r, c] = far
+    blocked_on_grid_lines(z, transform, x, y, ground, observer_height, target_height, drop, visible)
     if limits_oracle.limited(min_distance, azimuth, elevation):
         visible &= limits_oracle.bilinear_mask(z, transform, (x, y), ground, observer_height,
                                                target_height, drop, min_distance, azimuth,

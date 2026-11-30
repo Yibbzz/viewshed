@@ -85,6 +85,8 @@ def sky_view_factor(z, transform, kind, K, th=0.0, curvature=False, refraction=0
                     dp = math.hypot(g, 1.0)
                     if se < g * ce:
                         se, ce = g / dp, 1.0 / dp
+                    if se < 0.0:
+                        se, ce = 0.0, 1.0
                     e = math.atan2(se, ce)
                     t = cos_s * (ce * ce - g * ((math.pi / 2 - e) - se * ce))
                     acc[r, c] += max(t, 0.0)

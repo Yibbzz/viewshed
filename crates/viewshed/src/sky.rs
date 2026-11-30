@@ -22,9 +22,8 @@ pub enum SkyViewFactor {
     /// Isotropic diffuse sky view factor of the sloped surface (Dozier & Frew 1990, eq. 7b; IPW and
     /// topocalc `viewf`): `mean_k max(0, cos S (cos² e_k - g_k ((π/2 - e_k) - sin e_k cos e_k)))`,
     /// S the slope, g_k the directional slope towards k, e_k the horizon elevation raised to at least
-    /// the cell's own tangent plane (e_k = max(H_k, atan g_k)). An unobstructed plane gives 1 (its
-    /// whole sky hemisphere is open; (1 + cos S) / 2 is a tilted element in horizontal surroundings,
-    /// and topocalc, which clamps horizons at the horizontal, gives about cos S). Slope from central
+    /// the cell's own tangent plane and the horizontal (e_k = max(H_k, atan g_k, 0): there is no sky below it). An unobstructed
+    /// slope gives (1 + cos S) / 2. Slope from central
     /// differences of the cell-centre heights (the mean of the
     /// bilinear surface's one-sided slopes at the centre; one-sided next to an edge or no-data, 0 on
     /// an axis with no neighbour). Not clamped: with few directions the mean can exceed 1 slightly
@@ -145,9 +144,10 @@ pub fn sky_view_factor(grid: &Grid, kind: SkyViewFactor, opts: &SkyOptions) -> R
                     let (gx, gy) = grad[i];
                     let g = gx * ue + gy * un; // slope towards the direction (rise per run)
                     let cos_s = 1.0 / (1.0 + gx * gx + gy * gy).sqrt();
-                    // raise the horizon to the tangent plane: e >= atan g
+                    // only sky above the horizontal and the tangent plane: e >= 0, e >= atan g
                     let dp = g.hypot(1.0);
                     let (se, ce) = if se < g * ce { (g / dp, 1.0 / dp) } else { (se, ce) };
+                    let (se, ce) = if se < 0.0 { (0.0, 1.0) } else { (se, ce) };
                     let e = se.atan2(ce);
                     let t = cos_s * (ce * ce - g * ((std::f64::consts::FRAC_PI_2 - e) - se * ce));
                     acc[i] += t.max(0.0);
