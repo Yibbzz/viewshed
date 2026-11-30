@@ -1969,8 +1969,10 @@ fn skip_intervals(cell: &Cell, s: &Setup, t_a: f64, t_b: f64, holes: &[(i64, i64
         .iter()
         .filter_map(|&(r0, c0)| {
             let (mut ta, mut tb) = (f64::NEG_INFINITY, f64::INFINITY);
-            for (p0, d, k0) in [(s.ue, cell.du, c0), (s.ve, cell.dv, r0)] {
-                if d == 0.0 {
+            for (p0, d, e_d, k0) in [(s.ue, cell.du, cell.e_du, c0), (s.ve, cell.dv, cell.e_dv, r0)] {
+                // an axis make_cell can leave out of delta (no_crossings) can't place the patch:
+                // the other axis alone bounds its stretch
+                if d == 0.0 || e_d > 1e-3 * d.abs() {
                     continue;
                 }
                 let x = (k0 as f64 - p0) / d;

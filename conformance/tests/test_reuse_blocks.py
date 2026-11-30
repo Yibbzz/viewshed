@@ -1,6 +1,6 @@
 """An observer within rounding of a line of cell centres, on one side of it in floats and on the
 other exactly: the patch that blocked the previous cell may not be on the sightline at all
-(review 2026-11-30: the shortcut that tries it first trusted the float side and hid a visible cell)."""
+(the shortcut that tries it first trusted the float side and hid a visible cell)."""
 import random
 from fractions import Fraction as F
 
@@ -71,3 +71,25 @@ def test_the_hidden_cell_in_rationals():
     if min(gaps) >= 0:                                    # (the surface's definition: touching doesn't block)
         assert seen[7, c]
     assert min(gaps) >= 0
+
+
+@pytest.mark.parametrize("mode", ["auto", "rows", "horizon", "sector"])
+@pytest.mark.parametrize("mirror", [False, True], ids=["columns", "rows"])
+def test_patch_skipped_beside_the_sightline(mode, mirror, monkeypatch):
+    # the horizon's walk skips what it has proved clear and looks at the rest; where that is was
+    # taken from the float side too, and a hidden cell shown
+    if mode != "auto":
+        monkeypatch.setenv("VIEWSHED_MODE", mode)
+    R, C, big = 120, 20, 300                              # auto: large enough for the other mode
+    if mode == "auto":
+        C = big
+    for res, x0, x, eps, _, c in placements(6 if mode == "auto" else 25):
+        z, y0 = np.zeros((R, C)), R * res                 # eye and targets 1 m up over flat ground
+        z[30, :c + 1] = 1 - 1e11 * eps / 10               # a ridge just below the sightline,
+        z[30, c + 1:] = 1e11                              # a cliff on the exact sightline's side
+        gt, obs = (x0, res, 0.0, y0, 0.0, -res), (x, y0 - 1.5 * res)
+        if mirror:
+            z, gt, obs = z.T.copy(), (y0, -res, 0.0, x0, 0.0, res), (obs[1], obs[0])
+        want = nb.viewshed(z, gt, obs, 1.0, 1.0, None, curvature=False, clearance=False)[0]
+        got = viewshed.viewshed(z, gt, obs, observer_height=1.0, target_height=1.0, curvature=False, surface="bilinear")
+        assert np.array_equal(got, want), (gt, obs, np.argwhere(got != want))
