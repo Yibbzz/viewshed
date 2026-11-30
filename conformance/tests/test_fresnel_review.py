@@ -105,3 +105,41 @@ def test_huge_walls_never_look_clear(wall):
     a, b = (1.7, 6.1, 3.0), (27.2, 5.2, 3.0)
     got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
     assert got < -wall / 1e3
+
+
+def walls(cols, wall):
+    z = np.zeros((8, cols))
+    z[:, cols - 60:] = wall
+    z[:, :cols - 110] = wall
+    return z
+
+
+@pytest.mark.parametrize("wall", [30.0, 60.0])
+def test_end_beside_a_wall_far_from_the_origin(wall):
+    # the end's height has the rounding of its position, times the wall's slope
+    gt = (500000.1, 0.1, 0.0, 4000000.1, 0.0, -0.1)
+    z, rng = walls(60000, wall), np.random.default_rng(7)
+    links = [((505994.05378999707, 3999999.696172383, 1.8936563311955092), (505989.14966865355, 3999999.5976048163, 0.6000350131506521))]
+    for _ in range(25):
+        (xa, ya, _), (xb, yb, _) = links[0]
+        links.append(((xa + rng.uniform(-0.04, 0.04), ya + rng.uniform(-0.1, 0.1), rng.uniform(0.3, 2)),
+                      (xb + rng.uniform(-0.04, 0.04), yb + rng.uniform(-0.1, 0.1), rng.uniform(0.3, 2))))
+    for a, b in links:
+        check(z, gt, a, b, 8e10)
+
+
+def test_column_difference_that_underflows():
+    z = np.zeros((8, 4))
+    z[3:5, 0], z[3:5, 1] = np.nan, 5.0
+    check(z, (-150.0, 100.0, 0.0, 0.0, 0.0, -100.0), (0.0, -120.0, 10.0), (-5e-324, -720.0, 10.0))
+
+
+def test_intervisible_end_beside_a_wall():
+    from conformance import oracle
+    cols, res = 1000000, 1 / 3
+    z = np.zeros((8, cols))
+    z[:, cols - 60:], z[:, cols - 75], z[:, :cols - 90] = 1e5, 0.5, 1e5
+    gt = (0.1, res, 0.0, 4000000.1, 0.0, -res)
+    a, b = (333313.26666736236, 3999998.331594243, 0.05), (333303.5999991166, 3999999.2639281666, 0.49351068894247624)
+    want = oracle.line_of_sight(z, gt, a, b, curvature=False)
+    assert viewshed.intervisible(z, gt, a, b, curvature=False) == (want[0] if isinstance(want, tuple) else want)

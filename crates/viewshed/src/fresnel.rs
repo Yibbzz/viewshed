@@ -41,7 +41,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
 use crate::bilinear::{ifloor, rat};
-use crate::los::{end, end_f, End, LosOptions, Point};
+use crate::los::{end, end_f, End, EndF, LosOptions, Point};
 use crate::ztv::MaxPyramid;
 use crate::{Error, Grid};
 
@@ -152,6 +152,8 @@ struct Link<'a> {
     fdv: f64,
     fza: f64,
     fzb: f64,
+    /// bound on the errors of both end heights
+    fze: f64,
     fbend: f64,
     /// the column (row) of cell centres the link lies exactly on, if any
     line_u: Option<i64>,
@@ -182,7 +184,7 @@ fn phi_lo(g: f64, wmin: f64, wmax: f64) -> f64 {
 }
 
 impl<'a> Link<'a> {
-    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, fa): (&'a Point, (f64, f64, f64)), (b, fb): (&'a Point, (f64, f64, f64)), drop: f64, lambda: f64) -> Self {
+    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, fa): (&'a Point, EndF), (b, fb): (&'a Point, EndF), drop: f64, lambda: f64) -> Self {
         // From the map coordinates' difference (correctly rounded), so within 2U of the exact
         // relatively, and 0 exactly when that is: the difference of the rounded ends could be
         // far off for a short link, and so could the length.
@@ -190,15 +192,15 @@ impl<'a> Link<'a> {
         let (fdu, fdv) = ((b.x - a.x) / t[1], (b.y - a.y) / t[5]);
         // the line of cell centres the link is exactly on: the float is then within rounding
         // of it, so only such links need exact arithmetic
-        let line = |p: f64, d: f64, of: fn(End) -> BigRational| -> Option<i64> {
-            if d != 0.0 || (p - p.round()).abs() > 1e-6 {
+        let line = |p: f64, same: bool, of: fn(End) -> BigRational| -> Option<i64> {
+            if !same || (p - p.round()).abs() > 1e-6 {
                 return None;
             }
             let q = of(end(grid, a, 0).expect("checked end"));
             if q.is_integer() { Some(ifloor(&q)) } else { None }
         };
-        let line_u = line(fa.0, fdu, |e| e.u);
-        let line_v = line(fa.1, fdv, |e| e.v);
+        let line_u = line(fa.0, a.x == b.x, |e| e.u);
+        let line_v = line(fa.1, a.y == b.y, |e| e.v);
         let res = grid.res();
         let d = fdu.hypot(fdv) * res;
         Link {
@@ -214,6 +216,7 @@ impl<'a> Link<'a> {
             fdv,
             fza: fa.2,
             fzb: fb.2,
+            fze: fa.3 + fb.3,
             line_u,
             line_v,
             fbend: drop * (fdu * fdu + fdv * fdv) * res * res,
@@ -356,7 +359,7 @@ impl<'a> Link<'a> {
         let wpk = w(0.5f64.clamp(t0, t1));
         let wend = w(t0).min(w(t1));
         let curv_min = if self.fbend >= 0.0 { -self.fbend * wpk } else { -self.fbend * wend };
-        let m = 1e-9 * (self.fza.abs() + self.fzb.abs() + zmax.abs() + self.fbend.abs() + 1.0);
+        let m = 1e-9 * (self.fza.abs() + self.fzb.abs() + zmax.abs() + self.fbend.abs() + 1.0) + self.fze;
         let g = chord(t0).min(chord(t1)) + curv_min - zmax - m;
         phi_lo(g, wend, wpk)
     }
@@ -426,7 +429,7 @@ impl<'a> Link<'a> {
                 // patch slope times the position errors
                 let zabs = z00.abs() + z01.abs() + z10.abs() + z11.abs();
                 let slope = d01.abs() + d10.abs() + e3.abs() * (2.0 + tc.abs() + tr.abs());
-                let eg = 64.0 * U * (self.fza.abs() + self.fzb.abs() + self.fbend.abs() + zabs * (1.0 + tc.abs()) * (1.0 + tr.abs()) + slope * self.coord);
+                let eg = 64.0 * U * (self.fza.abs() + self.fzb.abs() + self.fbend.abs() + zabs * (1.0 + tc.abs()) * (1.0 + tr.abs()) + slope * self.coord) + self.fze;
                 out.push(Pat {
                     tp,
                     g,

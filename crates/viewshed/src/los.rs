@@ -26,6 +26,8 @@ use crate::bilinear::{ground_exact, ifloor, rat};
 use crate::ztv::MaxPyramid;
 use crate::{Error, Grid, MEAN_EARTH_RADIUS};
 
+const U: f64 = f64::EPSILON / 2.0;
+
 /// A point: map position and height above the surface there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -104,10 +106,13 @@ pub(crate) fn end(grid: &Grid, p: &Point, pair: usize) -> Result<End, Error> {
     Ok(End { u, v, z })
 }
 
-/// One end in floats (u, v, eye height), with the same validity checks as [`end`]: decided
+/// [`end`] in floats: u, v, the eye's height, and a bound on that height's error.
+pub(crate) type EndF = (f64, f64, f64, f64);
+
+/// One end in floats (u, v, eye height, its error), with the same validity checks as [`end`]: decided
 /// in floats when the point is clearly inside one patch (more than 1e-6 cells from its
 /// edges and from the raster's border, far beyond the floats' error), else exactly.
-pub(crate) fn end_f(grid: &Grid, p: &Point, pair: usize) -> Result<(f64, f64, f64), Error> {
+pub(crate) fn end_f(grid: &Grid, p: &Point, pair: usize) -> Result<EndF, Error> {
     const D: f64 = 1e-6;
     if !(p.height >= 0.0 && p.height.is_finite()) {
         return Err(Error::InvalidPointHeight { pair });
@@ -133,11 +138,17 @@ pub(crate) fn end_f(grid: &Grid, p: &Point, pair: usize) -> Result<(f64, f64, f6
             return Err(Error::PointOnNoData { pair });
         }
         let ground = (z00 * (1.0 - tc) + z01 * tc) * (1.0 - tr) + (z10 * (1.0 - tc) + z11 * tc) * tr;
-        return Ok((u, v, ground + p.height));
+        // the position is within a few U of its magnitude, which moves the height by the patch's
+        // slope (anywhere on it) times that; the rest is rounding
+        let slope = (z01 - z00).abs() + (z10 - z00).abs() + (z00 - z01 - z10 + z11).abs();
+        let zabs = z00.abs() + z01.abs() + z10.abs() + z11.abs();
+        let err = 64.0 * U * (slope * (u.abs() + v.abs() + 2.0) + zabs + p.height);
+        return Ok((u, v, ground + p.height, err));
     }
     let e = end(grid, p, pair)?;
     let f = |q: &BigRational| q.to_f64().unwrap_or(f64::NAN);
-    Ok((f(&e.u), f(&e.v), f(&e.z)))
+    let z = f(&e.z);
+    Ok((f(&e.u), f(&e.v), z, 4.0 * U * z.abs()))
 }
 
 /// The segment in floats for the filters (their margins cover the floats' errors), and
@@ -153,6 +164,8 @@ struct Seg<'p> {
     fdv: f64,
     fza: f64,
     fzb: f64,
+    /// bound on the errors of both end heights
+    fze: f64,
     fbend: f64,
 }
 
@@ -182,7 +195,7 @@ impl Seg<'_> {
     }
 }
 
-fn visible(grid: &Grid, pyr: &MaxPyramid, (pa, a): (&Point, (f64, f64, f64)), (pb, b): (&Point, (f64, f64, f64)), drop: f64) -> bool {
+fn visible(grid: &Grid, pyr: &MaxPyramid, (pa, a): (&Point, EndF), (pb, b): (&Point, EndF), drop: f64) -> bool {
     let (fdu, fdv) = (b.0 - a.0, b.1 - a.1);
     let res = grid.res();
     let s = Seg {
@@ -196,6 +209,7 @@ fn visible(grid: &Grid, pyr: &MaxPyramid, (pa, a): (&Point, (f64, f64, f64)), (p
         fdv,
         fza: a.2,
         fzb: b.2,
+        fze: a.3 + b.3,
         fbend: drop * (fdu * fdu + fdv * fdv) * res * res,
     };
     let cells = s.fdu.abs() + s.fdv.abs();
@@ -250,7 +264,7 @@ fn clear_by_bound(grid: &Grid, pyr: &MaxPyramid, s: &Seg, t0: f64, t1: f64) -> b
     } else {
         -s.fbend * w(t0).min(w(t1))
     };
-    let m = 1e-9 * (s.fza.abs() + s.fzb.abs() + zmax.abs() + s.fbend.abs() + 1.0);
+    let m = 1e-9 * (s.fza.abs() + s.fzb.abs() + zmax.abs() + s.fbend.abs() + 1.0) + s.fze;
     chord_min + curv_min - m > zmax
 }
 
@@ -306,7 +320,7 @@ fn float_tier(grid: &Grid, s: &Seg, t0: f64, t1: f64) -> Option<bool> {
                 continue;
             }
             let zabs = z00.abs() + z01.abs() + z10.abs() + z11.abs();
-            let m = 1e-8 * (s.fza.abs() + s.fzb.abs() + s.fbend.abs() + zabs + 1.0) + 1e-12 * coord * (zabs + 1.0);
+            let m = 1e-8 * (s.fza.abs() + s.fzb.abs() + s.fbend.abs() + zabs + 1.0) + 1e-12 * coord * (zabs + 1.0) + s.fze;
             let (d01, d10, e3) = (z01 - z00, z10 - z00, z00 - z01 - z10 + z11);
             let gap = |t: f64| -> (f64, f64, f64) {
                 let tc = s.fu + t * s.fdu - c0 as f64;
