@@ -81,9 +81,7 @@ def test_flat_ground():
 
 
 def test_tilted_plane():
-    # an unobstructed tilted plane: its own surface is the horizon, nothing rises above it, so the
-    # isotropic (sloped) sky view factor is 1; (1 + cos S) / 2 would be a tilted element in HORIZONTAL
-    # surroundings (topocalc, clamping horizons at the horizontal, gives ~cos S here)
+    # an unobstructed tilted plane: the sky above both it and the horizontal, (1 + cos S) / 2
     y, x = np.mgrid[0:21, 0:21]
     gx, gy = 0.3, -0.2
     res = 1.0
@@ -93,7 +91,8 @@ def test_tilted_plane():
     # (one cell beyond the outer centres) and genuinely raises downslope horizons
     within = {"RAW_SKY_MAX_DISTANCE": "8.0"}
     iso = run(z, gt, "iso", 64, ("0.0", "0", "0.13", "6371008.8"), env=within)
-    assert abs(iso[10, 10] - 1.0) < 1e-9, iso[10, 10]
+    want_iso = (1 + 1 / math.sqrt(1 + gx * gx + gy * gy)) / 2
+    assert abs(iso[10, 10] - want_iso) < 1e-3, (iso[10, 10], want_iso)          # 64 directions
     # visible-sky: 1 - mean sin(max(H, 0)), H the plane's own slope towards each azimuth
     vs = run(z, gt, "vs", 720, ("0.0", "0", "0.13", "6371008.8"), env=within)
     g = math.hypot(gx, gy)

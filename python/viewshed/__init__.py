@@ -416,7 +416,8 @@ def sky_view_factor(dem, transform, kind="visible_sky", azimuths=32, max_distanc
     curvature, refraction, earth_radius: as for `viewshed`.
 
     The visible-sky value is 1 - mean(sin(max(horizon, 0))). The isotropic value uses
-    the directional terrain slope and the horizon raised to the local tangent plane. The
+    the directional terrain slope and the horizon raised to the local tangent plane and the
+    horizontal, so an open slope S gives (1 + cos S) / 2. The
     isotropic estimate can slightly exceed 1 with few directions; it is not clamped.
     """
     _heights(("target_height", target_height))
