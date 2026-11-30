@@ -656,6 +656,11 @@ fn reuse_blocks(cell: &Cell, grid: &Grid, r0: i64, c0: i64) -> bool {
             }
             continue;
         }
+        if e_d > 1e-3 * d.abs() {
+            // make_cell can leave such an axis out of delta (no_crossings): which side of a grid
+            // line the sightline runs on is then unknown
+            return false;
+        }
         let a = (k0 as f64 - p0) / d;
         let b = ((k0 + 1) as f64 - p0) / d;
         ta = ta.max(a.min(b));
