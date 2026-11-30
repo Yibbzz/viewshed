@@ -107,6 +107,8 @@ pub enum Error {
     InvalidAzimuthCount,
     /// A minimum distance that isn't a finite number >= 0.
     InvalidMinDistance,
+    /// A height that is infinite (no-data is NaN).
+    InfiniteHeight { row: usize, col: usize },
     /// A maximum distance that is NaN.
     InvalidMaxDistance,
     /// An azimuth limit that isn't finite.
@@ -146,6 +148,7 @@ impl fmt::Display for Error {
             Error::InvalidStride => write!(f, "stride must be at least 1"),
             Error::InvalidAzimuthCount => write!(f, "the number of directions must be at least 1"),
             Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
+            Error::InfiniteHeight { row, col } => write!(f, "the height at row {row}, column {col} is infinite (use NaN for no-data)"),
             Error::InvalidMaxDistance => write!(f, "max_distance must not be NaN"),
             Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
@@ -178,6 +181,9 @@ impl<'a> Grid<'a> {
         let (w, h) = (transform[1].abs(), transform[5].abs());
         if w == 0.0 || (w - h).abs() > 1e-9 * w {
             return Err(Error::NonSquareCells);
+        }
+        if let Some(i) = z.iter().position(|v| v.is_infinite()) {
+            return Err(Error::InfiniteHeight { row: i / cols, col: i % cols });
         }
         Ok(Grid { z, rows, cols, transform })
     }

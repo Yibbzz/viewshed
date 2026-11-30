@@ -3008,11 +3008,16 @@ fn setup(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Setup, Error> {
     let half = BigRational::new(BigInt::from(1), BigInt::from(2));
     let ue_x = (rat(x) - rat(t[0])) / rat(t[1]) - &half;
     let ve_x = (rat(y) - rat(t[3])) / rat(t[5]) - &half;
-    let ground = ground_exact(grid, &ue_x, &ve_x).ok_or(Error::ObserverOnNoData)?;
     let (ue, ve) = grid.frac(x, y);
-    let ze_x = &ground + rat(opts.observer_height);
+    let ground = ground_exact(grid, &ue_x, &ve_x).ok_or(Error::ObserverOnNoData)?;
+    Ok(setup_at(grid, ue_x, ve_x, ue, ve, &ground, opts))
+}
+
+/// The observer at the exact position (`ue_x`, `ve_x`) in cells, (`ue`, `ve`) in floats.
+fn setup_at(grid: &Grid, ue_x: BigRational, ve_x: BigRational, ue: f64, ve: f64, ground: &BigRational, opts: &Options) -> Setup {
+    let ze_x = ground + rat(opts.observer_height);
     let ze = ground.to_f64().unwrap() + opts.observer_height;
-    Ok(Setup {
+    Setup {
         ue,
         ve,
         ze,
@@ -3025,7 +3030,7 @@ fn setup(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Setup, Error> {
         ue_x,
         ve_x,
         ze_x,
-    })
+    }
 }
 
 /// The same observer in the coordinates of a window whose first row and column are the
@@ -3096,8 +3101,20 @@ pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Re
     viewshed_window_by(grid, x, y, opts, WINDOW_MARGIN)
 }
 
+/// [`viewshed_window`] from the exact centre of a cell (as a map position it is rounded, and
+/// may land on the no-data side). The ground there is the cell's height, even if no-data all
+/// around leaves it no patch of the surface.
+pub(crate) fn viewshed_window_cell(grid: &Grid, r: usize, c: usize, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
+    let int = |k: usize| BigRational::from_integer(BigInt::from(k));
+    let s = setup_at(grid, int(c), int(r), c as f64, r as f64, &rat(grid.at(r, c)), opts);
+    window_of(grid, s, opts, WINDOW_MARGIN)
+}
+
 fn viewshed_window_by(grid: &Grid, x: f64, y: f64, opts: &Options, extra: i64) -> Result<(Window, Vec<bool>), Error> {
-    let s = setup(grid, x, y, opts)?;
+    window_of(grid, setup(grid, x, y, opts)?, opts, extra)
+}
+
+fn window_of(grid: &Grid, s: Setup, opts: &Options, extra: i64) -> Result<(Window, Vec<bool>), Error> {
     let win = window(grid, &s, opts.max_distance, extra);
     if (win.rows, win.cols) == (grid.rows, grid.cols) {
         return Ok((win, decide(grid, &s, opts)?));

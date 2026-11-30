@@ -409,11 +409,11 @@ mod tests {
     }
 
     #[test]
-    fn infinite_heights_have_an_elevation() {
-        let mut z = vec![0.0; 81];
-        z[4 * 9 + 8] = f64::INFINITY;
-        let g = Grid::new(&z, 9, 9, [0.0, 1.0, 0.0, 9.0, 0.0, -1.0]).unwrap();
-        let o = Options { elevation: Some((-90.0, 45.0)), ..Options::default() };
-        assert!(!viewshed(&g, 4.5, 4.5, &o).unwrap()[4 * 9 + 8]);
+    fn infinite_heights_are_errors() {
+        for h in [f64::INFINITY, f64::NEG_INFINITY] {
+            let mut z = [0.0; 9];
+            z[5] = h;
+            assert_eq!(Grid::new(&z, 3, 3, [0.0, 1.0, 0.0, 3.0, 0.0, -1.0]).err(), Some(Error::InfiniteHeight { row: 1, col: 2 }));
+        }
     }
 }

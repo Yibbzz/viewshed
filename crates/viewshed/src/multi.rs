@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::{limits, viewshed_window, Error, Grid, Options, Point};
+use crate::{bilinear, limits, viewshed_window, Error, Grid, Options, Point, Surface};
 
 /// A progress callback: (observers done, observers in all) -> whether to go on.
 type Progress<'a> = &'a (dyn Fn(usize, usize) -> bool + Sync);
@@ -28,7 +28,7 @@ type Progress<'a> = &'a (dyn Fn(usize, usize) -> bool + Sync);
 /// Memory: the counts, and for each thread one viewshed of the window within
 /// `max_distance` of an observer (of the whole grid without a `max_distance`).
 pub fn cumulative(grid: &Grid, observers: &[Point], opts: &Options) -> Result<Vec<u32>, Error> {
-    sum(grid, observers, opts, None)
+    sum(grid, observers, None, opts, None)
 }
 
 /// [`cumulative`] with a progress callback, called as `progress(done, total)` while observers
@@ -46,7 +46,7 @@ pub fn cumulative_with_progress(
     opts: &Options,
     progress: &(dyn Fn(usize, usize) -> bool + Sync),
 ) -> Result<Vec<u32>, Error> {
-    sum(grid, observers, opts, Some(progress))
+    sum(grid, observers, None, opts, Some(progress))
 }
 
 /// Serialises the calls of a progress callback without ever blocking on it (it may itself
@@ -92,7 +92,7 @@ impl Drop for StopOnPanic<'_> {
     }
 }
 
-fn sum(grid: &Grid, observers: &[Point], opts: &Options, progress: Option<Progress>) -> Result<Vec<u32>, Error> {
+fn sum(grid: &Grid, observers: &[Point], cells: Option<&[(usize, usize)]>, opts: &Options, progress: Option<Progress>) -> Result<Vec<u32>, Error> {
     limits::validate(opts)?;
     let total = observers.len();
     let counts: Vec<AtomicU32> = (0..grid.rows * grid.cols).map(|_| AtomicU32::new(0)).collect();
@@ -111,7 +111,14 @@ fn sum(grid: &Grid, observers: &[Point], opts: &Options, progress: Option<Progre
             let i = next.fetch_add(1, Ordering::SeqCst);
             let Some(p) = observers.get(i) else { break };
             let o = Options { observer_height: p.height, ..opts.clone() };
-            match viewshed_window(grid, p.x, p.y, &o) {
+            let seen = match (viewshed_window(grid, p.x, p.y, &o), cells) {
+                // a cell's centre, rounded onto the no-data beside it
+                (Err(Error::ObserverOnNoData), Some(at)) if o.surface == Surface::Bilinear => {
+                    bilinear::viewshed_window_cell(grid, at[i].0, at[i].1, &o)
+                }
+                (seen, _) => seen,
+            };
+            match seen {
                 Ok((w, seen)) => {
                     for (k, row) in seen.chunks_exact(w.cols).enumerate() {
                         let first = (w.r0 + k) * grid.cols + w.c0;
@@ -183,7 +190,7 @@ fn index(grid: &Grid, stride: usize, opts: &Options, progress: Option<Progress>)
         return Err(Error::InvalidStride);
     }
     let t = grid.transform;
-    let mut observers = Vec::new();
+    let (mut observers, mut cells) = (Vec::new(), Vec::new());
     for r in (0..grid.rows).step_by(stride) {
         for c in (0..grid.cols).step_by(stride) {
             if grid.at(r, c).is_nan() {
@@ -192,9 +199,10 @@ fn index(grid: &Grid, stride: usize, opts: &Options, progress: Option<Progress>)
             let x = t[0] + (c as f64 + 0.5) * t[1];
             let y = t[3] + (r as f64 + 0.5) * t[5];
             observers.push(Point { x, y, height: opts.observer_height });
+            cells.push((r, c));
         }
     }
-    let counts = sum(grid, &observers, opts, progress)?;
+    let counts = sum(grid, &observers, Some(&cells), opts, progress)?;
     let k = observers.len();
     let frac = counts
         .iter()
@@ -207,7 +215,7 @@ fn index(grid: &Grid, stride: usize, opts: &Options, progress: Option<Progress>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{viewshed, Surface};
+    use crate::viewshed;
 
     fn terrain() -> (Vec<f64>, usize) {
         let n = 25;

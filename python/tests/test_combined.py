@@ -20,3 +20,28 @@ def test_crop_with_limits(surface):
     full = viewshed.viewshed(dem, gt, (705.0, 765.0), **kw)
     part, window = viewshed.viewshed(dem, gt, (705.0, 765.0), crop=True, **kw)
     assert np.array_equal(part, full[window]) and part.sum() == full.sum() > 0
+
+
+@pytest.mark.parametrize("stride", [1, 3])
+def test_visibility_index_beside_no_data(stride):
+    z = np.random.default_rng(1).integers(0, 3, (25, 25)).astype(float)
+    z[7, 11] = np.nan
+    z[12, 3:6] = np.nan
+    z[14, 3:6] = z[13, 3] = z[13, 5] = np.nan           # a cell on its own
+    vi = viewshed.visibility_index(z, (0.0, 0.1, 0.0, 5.0, 0.0, -0.1), stride=stride, surface="bilinear")
+    assert np.array_equal(np.isnan(vi), np.isnan(z))
+    assert vi[13, 4] > 0
+
+
+@pytest.mark.parametrize("h", [np.inf, -np.inf])
+def test_infinite_heights_are_errors(h):
+    z = np.zeros((9, 9))
+    z[2, 3] = h
+    gt = (0.0, 1.0, 0.0, 9.0, 0.0, -1.0)
+    a, b = (4.5, 4.5, 1.0), (6.5, 6.5, 1.0)
+    for call in (lambda: viewshed.viewshed(z, gt, a[:2]), lambda: viewshed.horizon_map(z, gt, 30.0),
+                 lambda: viewshed.shadow(z, gt, azimuth=30.0, elevation=5.0), lambda: viewshed.intervisible(z, gt, a, b),
+                 lambda: viewshed.fresnel_clearance(z, gt, a, b, 1e9), lambda: viewshed.sky_view_factor(z, gt),
+                 lambda: viewshed.cumulative(z, gt, [a]), lambda: viewshed.ztv(z, gt, [a])):
+        with pytest.raises(ValueError, match="row 2, column 3 is infinite"):
+            call()
