@@ -7,11 +7,13 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 ### Added
 - **Sky view factor and openness.** `viewshed.sky_view_factor(dem, transform, kind="visible_sky"|"isotropic", azimuths=32, ...)` and `viewshed.openness(dem, transform, kind="positive"|"negative", azimuths=32, ...)` in Python; `viewshed::sky_view_factor` and `viewshed::openness` in Rust. Exact per-direction horizons aggregated over K azimuths (default 32). `horizon_map` now accepts `max_distance` to limit the search radius.
 - **Fresnel clearance.** `viewshed.fresnel_clearance(dem, transform, a, b, frequency, ...)` in Python and `viewshed::fresnel_clearance` in Rust compute the worst clearance of a radio link through the first Fresnel zone. Exact on the bilinear surface, certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value.
+- **Field-of-view limits.** `viewshed(..., min_distance=, azimuth=(start, end), elevation=(low, high))` limits which cells count as visible; ground outside the limits still blocks. The limits include their ends, are taken at the cell centre and are decided exactly. `cumulative` and `visibility_index` take `min_distance`.
 
 ### Changed
 - README: corrected the comparison with GRASS `r.horizon`, which rotates its directions by the grid convergence.
 
 ### Breaking (Rust only)
+- `Options` has new public fields, `min_distance`, `azimuth` and `elevation`.
 - `HorizonOptions` has a new public field, `max_distance`. A struct literal that names every field needs it, or `..Default::default()`.
 
 ## 0.4.0 (2026-11-24)

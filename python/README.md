@@ -52,6 +52,8 @@ hours = viewshed.sun_hours(dem, gt, *day, lat=51.5, lon=-0.13)                  
 
 Options: `observer_height`, `target_height`, `max_distance`, `curvature` (default on), `refraction` (0.13), `earth_radius` (mean earth radius), `surface` (`"rviewshed"`, or `"bilinear"`: exact line of sight on the bilinear surface, observer at its exact point). The computation runs in Rust with the GIL released. `viewshed.reference` is the original pure-NumPy implementation, kept as an independent check.
 
+`min_distance`, `azimuth=(start, end)` (clockwise from grid north) and `elevation=(low, high)` limit the field of view, in degrees. They only filter target cells, at the cell centre and ends included; ground outside them still blocks.
+
 ## Surface model
 
 Heights at cell centres, bilinearly interpolated between them. A cell is visible when the straight line from the observer's eye to the point `target_height` above the cell centre stays on or above the surface. With curvature on, every point is lowered by d²/(2R)·(1 − refraction) at horizontal distance d. No-data (NaN) never blocks and is never visible.

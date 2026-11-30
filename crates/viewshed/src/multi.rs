@@ -7,14 +7,16 @@
 
 use rayon::prelude::*;
 
-use crate::{viewshed, Error, Grid, Options, Point};
+use crate::{limits, viewshed, Error, Grid, Options, Point};
 
 /// For every cell, how many of `observers` see it. Each observer is a map position and
 /// its eye height above the surface (`opts.observer_height` is not used); the other
-/// settings (`target_height`, `max_distance`, `surface`, curvature) come from `opts`.
+/// settings (`target_height`, `max_distance`, the field-of-view limits, `surface`,
+/// curvature) come from `opts` and apply to every observer.
 /// Row-major, the grid's shape; no-data cells are 0. A bad observer gives
 /// [`Error::Observer`] with its index.
 pub fn cumulative(grid: &Grid, observers: &[Point], opts: &Options) -> Result<Vec<u32>, Error> {
+    limits::validate(opts)?;
     let n = grid.rows * grid.cols;
     observers
         .par_iter()

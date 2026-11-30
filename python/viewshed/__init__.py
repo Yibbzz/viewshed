@@ -77,6 +77,16 @@ def _distance(max_distance):
     return float(max_distance)
 
 
+def _range(name, limits):
+    if limits is None:
+        return None
+    try:
+        low, high = (float(v) for v in limits)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be None or two numbers") from None
+    return low, high
+
+
 def _heights(*pairs):
     for name, value in pairs:
         if not (value >= 0):
@@ -85,7 +95,8 @@ def _heights(*pairs):
 
 def viewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
              max_distance=None, curvature=True, refraction=0.13,
-             earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed"):
+             earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0,
+             azimuth=None, elevation=None):
     """Which cells can be seen from `observer` = (x, y)? A bool array shaped like `dem`.
 
     observer_height: eye height above the surface at the observer.
@@ -93,12 +104,27 @@ def viewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
     max_distance: cells farther than this are not visible (None = no limit).
     curvature, refraction, earth_radius: earth curvature correction (see module docs).
     surface: "rviewshed" (default, matches GRASS) or "bilinear" (exact bilinear line of sight).
+
+    The field of view can be limited. These limits only filter the target cells (ground
+    outside them still blocks), include their ends, and are decided exactly:
+    min_distance: cells nearer than this are not visible.
+    azimuth: None, or (start, end): only cells in the sector from start clockwise to end,
+        degrees clockwise from grid north; it may wrap, e.g. (330, 30). end - start >= 360
+        means every direction; otherwise start and end equal modulo 360 mean that single
+        direction.
+    elevation: None, or (low, high): only cells whose target point is seen from the eye at
+        low to high degrees above the horizontal (curvature included), -90 <= low <= high
+        <= 90. -90 and 90 don't limit their end.
+    Directions and distances run from the observer (the centre of its cell for "rviewshed")
+    to the cell's centre. At distance 0 there is no direction, so only min_distance applies.
     """
     _heights(("observer_height", observer_height), ("target_height", target_height))
     x, y = (float(v) for v in observer)
+    azimuth, elevation = _range("azimuth", azimuth), _range("elevation", elevation)
     return _viewshed.viewshed(_dem(dem), _transform(transform), x, y, float(observer_height),
                               float(target_height), _distance(max_distance), bool(curvature),
-                              float(refraction), float(earth_radius), str(surface))
+                              float(refraction), float(earth_radius), str(surface),
+                              float(min_distance), azimuth, elevation)
 
 
 def reverse_viewshed(dem, transform, target, target_height=0.0, observer_height=1.6,
@@ -117,7 +143,8 @@ def reverse_viewshed(dem, transform, target, target_height=0.0, observer_height=
     from the target with the two heights swapped); the target stays at its exact
     point. The default "rviewshed" model is not symmetric, so every cell looks at the
     target's cell centre in turn (as `ztv` does): exact for the model, but slower.
-    No-data cells are False.
+    No-data cells are False. There are no azimuth, elevation or min_distance limits here:
+    they describe one observer's field of view, and every cell is an observer.
     """
     _heights(("target_height", target_height), ("observer_height", observer_height))
     x, y = (float(v) for v in target)
@@ -201,13 +228,13 @@ def fresnel_clearance(dem, transform, a, b, frequency, curvature=True, refractio
 
 def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0,
                max_distance=None, curvature=True, refraction=0.13,
-               earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed"):
+               earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0):
     """For every cell, how many of `observers` can see it. A uint32 array shaped like `dem`.
 
     observers: (x, y) or (x, y, eye height above the surface) each, e.g. points along a
         walking route or a set of viewpoints; (x, y) points use `observer_height`.
-    target_height, max_distance, curvature, refraction, earth_radius, surface: as for
-        `viewshed`.
+    target_height, max_distance, curvature, refraction, earth_radius, surface,
+    min_distance: as for `viewshed`.
 
     Exactly the sum of one `viewshed` per observer (so exact in the same sense), spread
     over all cores. No-data cells are 0. A bad observer raises ValueError naming its index.
@@ -225,12 +252,12 @@ def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0
         obs.append(tuple(p))
     return _viewshed.cumulative(_dem(dem), _transform(transform), obs, float(target_height),
                                 _distance(max_distance), bool(curvature), float(refraction),
-                                float(earth_radius), str(surface))
+                                float(earth_radius), str(surface), float(min_distance))
 
 
 def visibility_index(dem, transform, stride=10, observer_height=1.6, target_height=0.0,
                      max_distance=None, curvature=True, refraction=0.13,
-                     earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed"):
+                     earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0):
     """How visible is each cell from the landscape around it? A float64 array shaped like
     `dem`: the fraction (0 to 1) of sample observers that can see the cell; NaN on no-data.
 
@@ -247,7 +274,8 @@ def visibility_index(dem, transform, stride=10, observer_height=1.6, target_heig
     frac, _ = _viewshed.visibility_index(_dem(dem), _transform(transform), int(stride),
                                          float(observer_height), float(target_height),
                                          _distance(max_distance), bool(curvature),
-                                         float(refraction), float(earth_radius), str(surface))
+                                         float(refraction), float(earth_radius), str(surface),
+                                         float(min_distance))
     return frac
 
 
