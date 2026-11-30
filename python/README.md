@@ -172,6 +172,16 @@ The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over 
 
 At 32 directions, the azimuth-sampling error is about 5e-4 on rough mountains and 4e-5 on plains in our test windows. Exact horizons also remove the along-ray error of sampled tools: in the same study RVT's visible-sky factor was low by 0.0007–0.0094 and topocalc's by up to 0.01, mostly because those tools sample off the true ray. Computing 32 exact horizons is relatively costly (about 35 s for a 501 × 501 rough raster on 4 cores); fewer directions are faster.
 
+## Raster files
+
+With `pip install viewshed[io]` (rasterio), `viewshed.io` reads DEMs and writes results. No-data becomes NaN, the file's scale and offset are applied, and `bounds` reads only the cells needed.
+
+```python
+from viewshed import io
+dem = io.read_dem("dem.tif")
+io.write_raster("seen.tif", viewshed.viewshed(dem.z, dem.transform, (x, y)), dem)
+```
+
 ## Sun hours
 
 `sun_hours` adds up exact shadow maps over a time range: hours of direct sun per cell (float, NaN on no-data). `sun_position` gives the sun's azimuth and elevation at a place and time.
