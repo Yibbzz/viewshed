@@ -535,6 +535,13 @@ impl PyTerrain {
         Ok(PyArray1::from_vec(py, seen).reshape([self.1, self.2])?.into_any())
     }
 
+    fn hiding_height<'py>(&self, py: Python<'py>, watchers: Vec<(f64, f64, f64)>, max_distance: Option<f64>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let w: Vec<vs::Observer> = watchers.into_iter().map(|(x, y, height)| vs::Observer { x, y, height }).collect();
+        let m = mode(mode_name)?;
+        let h = py.detach(|| self.0.hiding_height(&w, max_distance, m)).map_err(value_error)?;
+        Ok(PyArray1::from_vec(py, h).reshape([self.1, self.2])?.into_any())
+    }
+
     fn line_of_sight(&self, py: Python<'_>, a: (f64, f64, f64), b: (f64, f64, f64), mode_name: &str) -> PyResult<bool> {
         let o = |p: (f64, f64, f64)| vs::Observer { x: p.0, y: p.1, height: p.2 };
         let m = mode(mode_name)?;

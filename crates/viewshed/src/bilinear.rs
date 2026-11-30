@@ -44,6 +44,9 @@ use rayon::prelude::*;
 use crate::limits::{Limits, Observer};
 use crate::{Error, Grid, Options, Window};
 
+#[path = "hiding.rs"]
+pub(crate) mod hiding;
+
 const U: f64 = f64::EPSILON / 2.0; // 2^-53
 const INFL: f64 = 1.0 + 64.0 * U;
 const G3: f64 = 3.0 * U / (1.0 - 3.0 * U);

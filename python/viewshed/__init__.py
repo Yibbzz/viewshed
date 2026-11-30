@@ -579,3 +579,16 @@ class Terrain:
     def line_of_sight(self, a, b, mode="exact"):
         """Do `a` and `b`, (x, y, height above the surface) each, see each other? Exact only."""
         return self._terrain.line_of_sight(tuple(float(v) for v in a), tuple(float(v) for v in b), str(mode))
+
+    def hiding_height(self, watchers, height=1.6, max_distance=None, mode="exact"):
+        """How tall can a target be and stay hidden from every watcher? A float64 array: per
+        cell, the lowest height above the surface at which any of them sees it. Exact only.
+
+        watchers: (x, y) or (x, y, eye height) each; (x, y) ones use `height`.
+        0: the ground itself is seen. inf: no watcher within max_distance. NaN: no data.
+        Within 1e-9 cells + 1e-12 of the height, on the bilinear surface through the given
+        heights; not a statement about the real ground, so not a safety guarantee.
+        """
+        w = [tuple(float(v) for v in p) for p in watchers]
+        w = [p if len(p) == 3 else (*p, float(height)) for p in w]
+        return self._terrain.hiding_height(w, _distance(max_distance), str(mode))

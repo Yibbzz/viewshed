@@ -86,6 +86,25 @@ impl Terrain {
         Viewshed { terrain: self, x: from.x, y: from.y, opts, mode: Mode::Exact }
     }
 
+    /// Per cell, how tall a target can be and stay hidden: the lowest height above the surface at
+    /// which any of `watchers` sees it (0: the ground itself is seen; +inf: no watcher within
+    /// `max_distance`; NaN: no data). Within `1e-9 res + 1e-12 h`. Exact only, for now.
+    pub fn hiding_height(&self, watchers: &[Observer], max_distance: Option<f64>, mode: Mode) -> Result<Vec<f64>, Error> {
+        if mode == Mode::Fast {
+            return Err(Error::ModeUnsupported);
+        }
+        let opts = Options {
+            max_distance,
+            surface: Surface::Bilinear,
+            curvature: self.earth.curvature,
+            refraction: self.earth.refraction,
+            earth_radius: self.earth.radius,
+            ..Options::default()
+        };
+        check_options(&opts)?;
+        bilinear::hiding::hiding_height(&self.grid(), watchers, &opts)
+    }
+
     /// Do `a` and `b` see each other? Exact only, for now ([`Error::ModeUnsupported`]).
     pub fn line_of_sight(&self, a: Observer, b: Observer, mode: Mode) -> Result<bool, Error> {
         if mode == Mode::Fast {
