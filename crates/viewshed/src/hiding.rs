@@ -124,9 +124,12 @@ impl Line<'_> {
                     }
                     // the patch's t-range: widened by ep, and shrunk by it. A watcher exactly on a
                     // line of cell centres is at t = 0 on it, exactly: no widening there.
-                    let span = |o: f64, d: f64, k: i64, whole: bool, e: f64| -> (f64, f64) {
+                    // A line of cell centres it is exactly on: the floor side, or the other if that
+                    // has no data.
+                    let span = |o: f64, d: f64, k: i64, whole: bool, columns: bool, e: f64| -> (f64, f64) {
                         if d == 0.0 && whole {
-                            return if o as i64 == k { (f64::NEG_INFINITY, f64::INFINITY) } else { (1.0, 0.0) };
+                            let floor = if columns { corners(grid, r0, c0 + 1) } else { corners(grid, r0 + 1, c0) };
+                            return if o as i64 == k || (o as i64 == k + 1 && nodata(&floor)) { (f64::NEG_INFINITY, f64::INFINITY) } else { (1.0, 0.0) };
                         }
                         if d.abs() <= 2.0 * ep {
                             // the direction isn't known: anything within reach, and nothing for sure
@@ -139,8 +142,8 @@ impl Line<'_> {
                         (a.min(b), a.max(b))
                     };
                     let wide = |e: f64| {
-                        let (a, b) = span(s.ue, du, c0, exact_du, e);
-                        let (x, y) = span(s.ve, dv, r0, exact_dv, e);
+                        let (a, b) = span(s.ue, du, c0, exact_du, true, e);
+                        let (x, y) = span(s.ve, dv, r0, exact_dv, false, e);
                         (a.max(x), b.min(y))
                     };
                     let (wa, wb) = wide(ep);
@@ -280,6 +283,15 @@ impl Line<'_> {
         for (a, b) in &windows {
             let m = (a + b) / int(2);
             let (c0, r0) = (ifloor(&(&s.ue_x + &m * &du)), ifloor(&(&s.ve_x + &m * &dv)));
+            let (mut c0, mut r0) = (c0, r0);
+            if nodata(&corners(self.grid, r0, c0)) {
+                // exactly on a line of cell centres: the patch on its other side may have data
+                if du.is_zero() && s.ue_x.is_integer() {
+                    c0 -= 1;
+                } else if dv.is_zero() && s.ve_x.is_integer() {
+                    r0 -= 1;
+                }
+            }
             let p = corners(self.grid, r0, c0);
             if nodata(&p) {
                 continue;

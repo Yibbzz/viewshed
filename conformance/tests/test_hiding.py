@@ -36,9 +36,8 @@ def test_matches_the_oracle(seed):
         w = (x0 + cu * res, y0 - rv * res, float(rng.choice([0, 0, 1e-9, 1.6, 30])))
         try:
             t.hiding_height([w])
-            ho.hiding(z.tolist(), gt, *w, *np.argwhere(~np.isnan(z))[0].tolist(), drop=drop)
-        except ValueError:                                 # (on no-data; the oracle knows only the floor side
-            continue                                       # of a grid line: the next test has the others)
+        except ValueError:                                 # on no-data
+            continue
         watchers.append(w)
     got = t.hiding_height(watchers, max_distance=distance)
     for r in range(R):

@@ -19,7 +19,7 @@ def hiding(z, gt, x, y, eye, r, c, drop=F(0), max_distance=None):
     def height(p, a, b):
         i, j, k = p; w = (1 - (a - j), a - j), (1 - (b - i), b - i)
         return sum(k[2 * m + n] * w[1][m] * w[0][n] for m in (0, 1) for n in (0, 1))
-    p = patch(u, v)
+    p = next((q for a in ((u, u - 1) if u.denominator == 1 else (u,)) for b in ((v, v - 1) if v.denominator == 1 else (v,)) for q in [patch(a, b)] if q), None)
     if p is None: raise ValueError('watcher on no-data')
     ze = height(p, u, v) + F(eye); du, dv = c - u, r - v; d2 = (du * du + dv * dv) * res * res
     if max_distance is not None and d2 > F(max_distance) ** 2: return math.inf
@@ -31,6 +31,8 @@ def hiding(z, gt, x, y, eye, r, c, drop=F(0), max_distance=None):
     ts = sorted(ts); lo = hi = F(0)
     for a, b in zip(ts, ts[1:]):
         m = (a + b) / 2; p = patch(u + m * du, v + m * dv)
+        if p is None and du == 0 and u.denominator == 1: p = patch(u - 1, v + m * dv)     # along a line of cell centres:
+        elif p is None and dv == 0 and v.denominator == 1: p = patch(u + m * du, v - 1)   # the patch on its other side
         if p is None: continue
         N = lambda t: height(p, u + t * du, v + t * dv) - ze - t * (zt - bend - ze) - bend * t * t
         fa, fm, fb = N(a), N(m), N(b); w = b - a
