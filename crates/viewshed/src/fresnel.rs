@@ -632,9 +632,13 @@ impl<'a> Link<'a> {
                 let qt = poly_eval(&q, t);
                 let wt = poly_eval(&wp, t);
                 // phi = sign(q) sqrt(q^2 / w), to_f64 and sqrt within ~2 ulps
-                let r = (&qt * &qt / &wt).to_f64().unwrap_or(f64::INFINITY).sqrt();
+                let mut r = (&qt * &qt / &wt).to_f64().unwrap_or(f64::INFINITY).sqrt();
+                if r.is_infinite() {
+                    // the square overflows long before phi does
+                    r = qt.to_f64().unwrap_or(f64::INFINITY).abs() / wt.to_f64().unwrap_or(0.0).sqrt();
+                }
                 let phi = if qt.is_negative() { -r } else { r };
-                let (vl, vh) = (phi - phi.abs() * 8.0 * U - sl, phi + phi.abs() * 8.0 * U);
+                let (vl, vh) = if phi.is_infinite() { (phi, phi) } else { (phi - phi.abs() * 8.0 * U - sl, phi + phi.abs() * 8.0 * U) };
                 lo_all = lo_all.min(vl);
                 if vh < hi_all {
                     hi_all = vh;

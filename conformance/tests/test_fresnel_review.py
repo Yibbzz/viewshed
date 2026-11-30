@@ -95,3 +95,13 @@ def test_huge_wall():
     z[:, 6] = 1e307
     got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
     assert got < -1e306
+
+
+@pytest.mark.parametrize("wall", [1e150, 1e155, 1e200, 1e306, 1e307, 1.7e308])
+def test_huge_walls_never_look_clear(wall):
+    # an unmasked no-data value such as DBL_MAX (review 2026-11-30)
+    z = np.zeros((12, 30))
+    z[:, 14] = wall
+    a, b = (1.7, 6.1, 3.0), (27.2, 5.2, 3.0)
+    got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
+    assert got < -wall / 1e3
