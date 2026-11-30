@@ -798,7 +798,7 @@ impl<'a> H<'a> {
         // [slo, shi] (checked here, widened by ulps if the float margins ever fell short)
         let k2 = (&dxq * &dxq + &dyq * &dyq) * q(self.res) * q(self.res);
         let r2 = if self.cut { q(self.rmax) * q(self.rmax) } else { BigRational::zero() };
-        let (mut slo, mut shi) = (self.smax_lo, self.smax_hi);
+        let (mut slo, mut shi) = (self.smax_lo.max(0.0), self.smax_hi); // (the margin can take a tiny cut below 0)
         if self.cut {
             while q(slo) * q(slo) * &k2 > r2 {
                 slo = next_dn(slo);
@@ -896,8 +896,8 @@ impl<'a> H<'a> {
 
     /// The sup of A s + B + C / s over the exact stretch [lo, hi] (lo = 0 only for own patches), in
     /// rationals: endpoint values (the s -> 0 limit B when lo = 0 and C = 0), and the vertex
-    /// B - 2 sqrt(A C) when A < 0, C < 0 and C / A lies in (lo^2, hi^2), with sqrt(A C) bracketed by a
-    /// float q, q^2 <= A C <= next_up(q)^2. Returns a float lower bound within ~2 ulps of the sup.
+    /// B - 2 sqrt(A C) when A < 0, C < 0 and C / A lies in (lo^2, hi^2), with sqrt(A C) bracketed
+    /// between rationals 2^-40 res apart or closer. Returns a float lower bound within ~2 ulps of the sup.
     /// The closed form's exact coefficients (A, B, C) for patch (r0, c0) seen from T = (r, c).
     fn exact_coeffs(&self, r: i64, c: i64, r0: i64, c0: i64) -> (BigRational, BigRational, BigRational) {
         let q = |v: f64| BigRational::from_float(v).expect("finite");
@@ -916,8 +916,7 @@ impl<'a> H<'a> {
 
     /// The vertex value B - 2 sqrt(A C) bracketed between floats (lower, upper), if A < 0, C < 0 and
     /// the vertex s^2 = C / A satisfies lo^2 < s^2 < s2max (s2max: the stretch end squared).
-    fn exact_vertex(a: &BigRational, b: &BigRational, cc: &BigRational, lo: &BigRational, s2max: &BigRational) -> Option<(f64, f64)> {
-        let q = |v: f64| BigRational::from_float(v).expect("finite");
+    fn exact_vertex(a: &BigRational, b: &BigRational, cc: &BigRational, lo: &BigRational, s2max: &BigRational, res: f64) -> Option<(f64, f64)> {
         let two = BigRational::from_integer(BigInt::from(2));
         if !(a.is_negative() && cc.is_negative()) {
             return None;
@@ -927,15 +926,13 @@ impl<'a> H<'a> {
             return None;
         }
         let ac = a * cc;
-        let mut qf = rat_to_f64(&ac).sqrt();
-        while q(qf) * q(qf) > ac {
-            qf = next_dn(qf);
-        }
-        while q(next_upf(qf)) * q(next_upf(qf)) < ac {
-            qf = next_upf(qf);
-        }
-        // sqrt(AC) in [qf, next_up(qf)]
-        Some((bracket_lo(&(b - &two * q(next_upf(qf)))), bracket_hi(&(b - &two * q(qf)))))
+        // sqrt(AC) in [n, n + 1] / 2^bits, 2^-bits <= 2^-40 res: far inside the tolerance whatever
+        // the size of A C (adjacent floats aren't, when it is large and cancels against B)
+        let bits = (40.0 - res.log2()).ceil().clamp(40.0, 1100.0) as usize;
+        let scale = BigInt::from(1) << bits;
+        let n: BigInt = (ac * BigRational::from_integer(&scale * &scale)).floor().to_integer().sqrt();
+        let (qlo, qhi) = (BigRational::new(n.clone(), scale.clone()), BigRational::new(n + 1, scale));
+        Some((bracket_lo(&(b - &two * qhi)), bracket_hi(&(b - &two * qlo))))
     }
 
     /// The sup of A s + B + C / s over the exact stretch [lo, hi] (lo = 0 only for own patches), in
@@ -955,7 +952,7 @@ impl<'a> H<'a> {
             vl = vl.max(bracket_lo(v));
             vh = vh.max(bracket_hi(v));
         }
-        if let Some((xl, xh)) = Self::exact_vertex(&a, &b, &cc, lo, &(hi * hi)) {
+        if let Some((xl, xh)) = Self::exact_vertex(&a, &b, &cc, lo, &(hi * hi), self.res) {
             vl = vl.max(xl);
             vh = vh.max(xh);
         }
@@ -990,7 +987,7 @@ impl<'a> H<'a> {
         } else if cc.is_zero() {
             fixed.push(b.clone());
         }
-        let vert = Self::exact_vertex(&a, &b, &cc, lo, &s2);
+        let vert = Self::exact_vertex(&a, &b, &cc, lo, &s2, self.res);
         let mut iter = 0;
         loop {
             // s* in [R / (res lhi), R / (res llo)]

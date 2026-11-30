@@ -90,7 +90,7 @@ def test_tilted_plane():
     z = 5.0 + gx * x * res + gy * y * res
     gt = (0.0, res, 0.0, 21.0, 0.0, -res)
     # radius 8 cells: stay off the raster's edge, where the surface extends flat at the edge height
-    # (half a cell beyond the outer centres) and genuinely raises downslope horizons
+    # (one cell beyond the outer centres) and genuinely raises downslope horizons
     within = {"RAW_SKY_MAX_DISTANCE": "8.0"}
     iso = run(z, gt, "iso", 64, ("0.0", "0", "0.13", "6371008.8"), env=within)
     assert abs(iso[10, 10] - 1.0) < 1e-9, iso[10, 10]
@@ -113,6 +113,25 @@ def test_negative_openness_is_positive_of_flipped():
     a = run(z, gt, "oneg", 8, env={"RAW_SKY_MAX_DISTANCE": "6.0"})
     b = run(-z, gt, "opos", 8, env={"RAW_SKY_MAX_DISTANCE": "6.0"})
     assert np.array_equal(a, b)
+
+
+def test_horizon_raised_to_the_tangent_plane():
+    # by hand, without the oracle: rows N to S 0.8, 0, -1.2, so dz/dNorth is 1 at the centre, the
+    # only direction is north and its horizon (0.8, at the next row) is below the tangent plane
+    z = np.repeat([[0.8], [0.0], [-1.2]], 3, axis=1)
+    env = {"RAW_SKY_MAX_DISTANCE": "1.0"}
+    e = math.atan(1.0)
+    want = math.cos(e) * (math.cos(e) ** 2 - ((math.pi / 2 - e) - math.sin(e) * math.cos(e)))
+    got = run(z, (0.0, 1.0, 0.0, 3.0, 0.0, -1.0), "iso", 1, ("0.0", "0", "0.13", "6371008.8"), env=env)
+    assert abs(got[1, 1] - want) < 1e-8, (got[1, 1], want)
+    # and so for every terrain: below the tangent plane, the value is the plane's
+    # a horizon just above it counts as itself
+    z[0] = 1.0 + 2.0 ** -3
+    z[2] = -(1.0 - 2.0 ** -3)
+    got = run(z, (0.0, 1.0, 0.0, 3.0, 0.0, -1.0), "iso", 1, ("0.0", "0", "0.13", "6371008.8"), env=env)
+    e = math.atan(1.125)
+    want = math.cos(math.atan(1.0)) * (math.cos(e) ** 2 - ((math.pi / 2 - e) - math.sin(e) * math.cos(e)))
+    assert abs(got[1, 1] - want) < 1e-8, (got[1, 1], want)
 
 
 def test_zero_azimuths_is_an_error():

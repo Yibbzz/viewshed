@@ -382,7 +382,7 @@ def horizon_map(dem, transform, azimuth, target_height=0.0, curvature=True, refr
 
     On the bilinear surface, the same model as `shadow`: the highest elevation angle of
     any point of the terrain ahead (on stretches of positive length; no-data never
-    counts; the surface ends half a cell beyond the outer cell centres, as for viewsheds).
+    counts; the surface continues one cell beyond the outer cell centres, at the edge heights).
     -90 where only no-data lies ahead, NaN on no-data cells. Not clamped at 0: a
     horizon below the horizontal is negative (GRASS r.horizon clamps at 0; use
     np.maximum(h, 0) to compare). Consistent with `shadow`: a cell is shadowed by a sun

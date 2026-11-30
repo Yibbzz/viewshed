@@ -12,6 +12,10 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - **Raster files.** `viewshed.io.read_dem` and `viewshed.io.write_raster` read DEMs (no-data, scale and offset, a window by bounds) and write results with rasterio (`pip install viewshed[io]`).
 - **Cropped results.** `viewshed(..., crop=True)` returns `(visible, window)`: the part of the result around every cell within `max_distance`, and its row and column slices.
 
+### Fixed
+- `horizon_map`: heights that cancel in a saddle patch (around 10,000 cell sizes and more) could push the exact fallback past its tolerance.
+- Documentation: for horizons and shadows the surface continues one cell beyond the outer cell centres, not half a cell.
+
 ### Changed
 - `cumulative` and `visibility_index` with a `max_distance` cost each observer its own window only, in time and memory, instead of the whole raster; without one, memory is bounded by the number of threads (one shared array of counts, at most one viewshed in flight per thread). The results are identical, to the bit, to the sum of whole-raster viewsheds. Of several bad observers the lowest index is always the one reported.
 - README: corrected the comparison with GRASS `r.horizon`, which rotates its directions by the grid convergence.

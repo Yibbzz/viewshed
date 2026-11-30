@@ -29,7 +29,8 @@ def _sincos(rise, scale):
     return (rise / d, scale / d)
 
 
-def gradient(z, res):
+def gradient(z, res, sx=1.0, sy=-1.0):
+    """(dz/dEast, dz/dNorth); sx, sy: the signs of the transform's column and row steps."""
     rows, cols = z.shape
     def at(r, c):
         if 0 <= r < rows and 0 <= c < cols and z[r, c] == z[r, c]:
@@ -49,7 +50,7 @@ def gradient(z, res):
             m = at(r, c)
             if m is None:
                 continue
-            g[r, c] = (d(at(r, c - 1), m, at(r, c + 1)), d(at(r + 1, c), m, at(r - 1, c)))
+            g[r, c] = (sx * d(at(r, c - 1), m, at(r, c + 1)), sy * d(at(r - 1, c), m, at(r + 1, c)))
     return g
 
 
@@ -66,7 +67,7 @@ def sky_view_factor(z, transform, kind, K, th=0.0, curvature=False, refraction=0
     z = np.ascontiguousarray(z, dtype=float)
     rows, cols = z.shape
     res = abs(transform[1])
-    grad = gradient(z, res) if kind == "iso" else None
+    grad = gradient(z, res, math.copysign(1.0, transform[1]), math.copysign(1.0, transform[5])) if kind == "iso" else None
     acc = np.zeros((rows, cols))
     for az, rise, scale in _rises(z, transform, K, th, curvature, refraction, earth_radius, max_dist):
         ue, un = math.sin(math.radians(az)), math.cos(math.radians(az))
@@ -82,7 +83,7 @@ def sky_view_factor(z, transform, kind, K, th=0.0, curvature=False, refraction=0
                     g = gx * ue + gy * un
                     cos_s = 1.0 / math.sqrt(1.0 + gx * gx + gy * gy)
                     dp = math.hypot(g, 1.0)
-                    if se * dp < g * ce:
+                    if se < g * ce:
                         se, ce = g / dp, 1.0 / dp
                     e = math.atan2(se, ce)
                     t = cos_s * (ce * ce - g * ((math.pi / 2 - e) - se * ce))

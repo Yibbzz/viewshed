@@ -230,3 +230,20 @@ def test_cut_nonpositive_and_huge():
         got = run(_bin(), z, gt, 0.0, False, ["vec", "0.8", "0.6"], env={"RAW_HORIZON_MAX_DISTANCE": R})
         ok = ~np.isnan(z)
         assert np.array_equal(np.isnan(got), ~ok) and (got[ok] == -math.inf).all(), R
+
+
+@pytest.mark.parametrize("j", [3, 4, 100])
+@pytest.mark.parametrize("M", [1e4, 1e6])
+def test_vertex_of_a_huge_saddle(j, M):
+    # heights that cancel in the vertex value B - 2 sqrt(A C), which is near 0 (review 2026-11-30);
+    # the target at (0, 0) sees only the saddle patch at (j, j) along the diagonal
+    rng = np.random.default_rng(j)
+    for _ in range(3):
+        z = np.full((j + 2, j + 2), np.nan)
+        z[0, 0] = 0.0
+        e = rng.normal(size=4) * M * 1e-7
+        z[j, j], z[j + 1, j + 1], z[j, j + 1], z[j + 1, j] = -M + e[0], -M + e[1], M + e[2], M + e[3]
+        gt = (0.0, 1.0, 0.0, float(j + 2), 0.0, -1.0)
+        got = run(_bin(), z, gt, 0.0, False, ["vec", "1.0", "1.0"], env=PATHS["exact"])[0, 0]
+        want = ho.horizon_exact(z, 0, 0, 1.0, 1.0, 0.0, 1.0, 0.0, None)
+        assert abs(got - want.rounded()) <= 1e-9 + 1e-12 * abs(want.rounded()), (got, want.rounded())

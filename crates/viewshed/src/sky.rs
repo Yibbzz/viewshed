@@ -146,8 +146,8 @@ pub fn sky_view_factor(grid: &Grid, kind: SkyViewFactor, opts: &SkyOptions) -> R
                     let g = gx * ue + gy * un; // slope towards the direction (rise per run)
                     let cos_s = 1.0 / (1.0 + gx * gx + gy * gy).sqrt();
                     // raise the horizon to the tangent plane: e >= atan g
-                    let (dp, gp) = (g.hypot(1.0), g);
-                    let (se, ce) = if se * dp < gp * ce { (gp / dp, 1.0 / dp) } else { (se, ce) };
+                    let dp = g.hypot(1.0);
+                    let (se, ce) = if se < g * ce { (g / dp, 1.0 / dp) } else { (se, ce) };
                     let e = se.atan2(ce);
                     let t = cos_s * (ce * ce - g * ((std::f64::consts::FRAC_PI_2 - e) - se * ce));
                     acc[i] += t.max(0.0);
@@ -209,6 +209,7 @@ pub fn openness(grid: &Grid, kind: Openness, opts: &OpennessOptions) -> Result<V
 fn gradient(grid: &Grid) -> Vec<(f64, f64)> {
     let (rows, cols) = (grid.rows, grid.cols);
     let res = grid.res();
+    let (sx, sy) = (grid.transform[1].signum(), grid.transform[5].signum());
     let at = |r: isize, c: isize| -> Option<f64> {
         if r < 0 || c < 0 || r as usize >= rows || c as usize >= cols {
             return None;
@@ -228,9 +229,8 @@ fn gradient(grid: &Grid) -> Vec<(f64, f64)> {
     for r in 0..rows as isize {
         for c in 0..cols as isize {
             let Some(z) = at(r, c) else { continue };
-            let gx = d(at(r, c - 1), z, at(r, c + 1));
-            // north = up = decreasing row index
-            let gy = d(at(r + 1, c), z, at(r - 1, c));
+            let gx = sx * d(at(r, c - 1), z, at(r, c + 1));
+            let gy = sy * d(at(r - 1, c), z, at(r + 1, c));
             out[r as usize * cols + c as usize] = (gx, gy);
         }
     }
