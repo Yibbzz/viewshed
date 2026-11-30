@@ -138,11 +138,14 @@ pub(crate) fn end_f(grid: &Grid, p: &Point, pair: usize) -> Result<EndF, Error> 
             return Err(Error::PointOnNoData { pair });
         }
         let ground = (z00 * (1.0 - tc) + z01 * tc) * (1.0 - tr) + (z10 * (1.0 - tc) + z11 * tc) * tr;
-        // the position is within a few U of its magnitude, which moves the height by the patch's
-        // slope (anywhere on it) times that; the rest is rounding
-        let slope = (z01 - z00).abs() + (z10 - z00).abs() + (z00 - z01 - z10 + z11).abs();
-        let zabs = z00.abs() + z01.abs() + z10.abs() + z11.abs();
-        let err = 64.0 * U * (slope * (u.abs() + v.abs() + 2.0) + zabs + p.height);
+        // u = (x - t0) / t1 - 0.5 takes three roundings: within 3U (|u| + 1) of the exact one, and
+        // v likewise (tc and tr are then exact). The height moves by at most the patch's steepest
+        // slope along each axis (attained on its edges) times that; 5U leaves room for the cross
+        // term. The blend of the corners and the added height: at most 8U of the largest.
+        let gu = (z01 - z00).abs().max((z11 - z10).abs());
+        let gv = (z10 - z00).abs().max((z11 - z01).abs());
+        let zmax = z00.abs().max(z01.abs()).max(z10.abs()).max(z11.abs());
+        let err = 5.0 * U * (gu * (u.abs() + 1.0) + gv * (v.abs() + 1.0)) + 8.0 * U * (zmax + p.height);
         return Ok((u, v, ground + p.height, err));
     }
     let e = end(grid, p, pair)?;
