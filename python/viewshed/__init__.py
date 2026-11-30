@@ -48,7 +48,7 @@ import numpy as np
 from . import _viewshed, reference
 
 __version__ = "0.4.0"
-__all__ = ["viewshed", "reverse_viewshed", "intervisible", "fresnel_clearance", "cumulative", "visibility_index", "ztv", "shadow", "horizon_map", "sky_view_factor", "openness", "sun_hours", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference"]
+__all__ = ["Terrain", "viewshed", "reverse_viewshed", "intervisible", "fresnel_clearance", "cumulative", "visibility_index", "ztv", "shadow", "horizon_map", "sky_view_factor", "openness", "sun_hours", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference"]
 
 MEAN_EARTH_RADIUS = _viewshed.MEAN_EARTH_RADIUS
 """IUGG mean earth radius in metres, the default `earth_radius`. GRASS uses the
@@ -539,3 +539,43 @@ def sun_hours(dem, transform, start, end, step=timedelta(minutes=15), lat=None, 
                                     float(grid_convergence or 0.0))
     return _viewshed.sun_hours(_dem(dem), _transform(transform), samples, float(target_height),
                                bool(curvature), float(refraction), float(earth_radius))
+
+
+class Terrain:
+    """A raster of heights and the earth it lies on, checked and copied once. Everything asked
+    of it is on the bilinear surface.
+
+    dem: 2-D heights, NaN for no data. transform: a GDAL geotransform.
+    curvature, refraction, earth_radius: earth curvature correction (see module docs).
+
+    Every method takes `mode`. "exact" (the default) is the answer for the bilinear surface,
+    decided with error bounds and rational arithmetic. "fast" answers the same question in
+    floats and from samples: some cells are wrong (mostly hidden ones shown), with no bound on
+    how many. A method without a fast version raises ValueError. Neither says anything about
+    errors in the heights, or about vegetation and buildings they leave out.
+    """
+
+    def __init__(self, dem, transform, curvature=True, refraction=0.13, earth_radius=MEAN_EARTH_RADIUS):
+        dem = _dem(dem)
+        self.shape, self.transform = dem.shape, _transform(transform)
+        self._terrain = _viewshed.Terrain(dem, self.transform, bool(curvature), float(refraction),
+                                          float(earth_radius))
+
+    def viewshed(self, observer, height=1.6, target_height=0.0, max_distance=None, min_distance=0.0,
+                 azimuth=None, elevation=None, crop=False, mode="exact"):
+        """Which cells can be seen from `observer` = (x, y)? The options are as for the function
+        `viewshed` with surface="bilinear"; both modes have the same targets."""
+        _heights(("height", height), ("target_height", target_height))
+        x, y = (float(v) for v in observer)
+        distance = _distance(max_distance)
+        visible = self._terrain.viewshed(x, y, float(height), float(target_height), distance,
+                                         float(min_distance), _range("azimuth", azimuth),
+                                         _range("elevation", elevation), str(mode))
+        if not crop:
+            return visible
+        window = _window(self.transform, visible.shape, x, y, distance)
+        return visible[window].copy(), window
+
+    def line_of_sight(self, a, b, mode="exact"):
+        """Do `a` and `b`, (x, y, height above the surface) each, see each other? Exact only."""
+        return self._terrain.line_of_sight(tuple(float(v) for v in a), tuple(float(v) for v in b), str(mode))

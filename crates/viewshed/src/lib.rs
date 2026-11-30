@@ -31,6 +31,7 @@
 use std::fmt;
 
 mod bilinear;
+mod fast;
 mod fresnel;
 mod horizon;
 mod limits;
@@ -40,6 +41,7 @@ mod shadow;
 mod sky;
 mod sunpos;
 mod sweep;
+mod terrain;
 mod ztv;
 
 pub use fresnel::{fresnel_clearance, Clearance, SPEED_OF_LIGHT};
@@ -55,6 +57,7 @@ pub use sky::{openness, sky_view_factor, Openness, OpennessOptions, SkyOptions, 
 #[doc(hidden)]
 pub use shadow::shadow_vec;
 pub use sunpos::{sun_hours, sun_hours_between, sun_position, sun_samples, SunPosition};
+pub use terrain::{Earth, Mode, Observer, Terrain, Viewshed};
 pub use ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
 
 /// Something went wrong before any visibility was computed.
@@ -111,6 +114,8 @@ pub enum Error {
     InfiniteHeight { row: usize, col: usize },
     /// A refraction and earth radius that don't give a finite curvature drop.
     InvalidCurvature,
+    /// The function has no version in this mode.
+    ModeUnsupported,
     /// A maximum distance that is NaN.
     InvalidMaxDistance,
     /// An azimuth limit that isn't finite.
@@ -152,6 +157,7 @@ impl fmt::Display for Error {
             Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
             Error::InfiniteHeight { row, col } => write!(f, "the height at row {row}, column {col} is infinite (use NaN for no-data)"),
             Error::InvalidCurvature => write!(f, "refraction and earth_radius must give a finite curvature drop"),
+            Error::ModeUnsupported => write!(f, "not available in this mode"),
             Error::InvalidMaxDistance => write!(f, "max_distance must not be NaN"),
             Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),

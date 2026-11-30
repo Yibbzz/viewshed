@@ -3140,10 +3140,8 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
     decide(grid, &setup(grid, x, y, opts)?, opts)
 }
 
-/// Every cell of the grid, for the observer `s` (in the grid's cell coordinates).
-fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
-    let mut lap = Lap::new();
-    let limits = Limits::new(grid, opts, || Observer {
+fn limits_of(grid: &Grid, s: &Setup, opts: &Options) -> Result<Option<Limits>, Error> {
+    Limits::new(grid, opts, || Observer {
         ue: s.ue,
         ve: s.ve,
         e_ue: s.e_ue,
@@ -3154,7 +3152,30 @@ fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
         e_ze: s.e_ze,
         ze_x: Some(s.ze_x.clone()),
         snapped: false,
-    })?;
+    })
+}
+
+/// The fast mode ([`crate::fast`]): the same observer, errors and targets as [`viewshed`].
+pub(crate) fn viewshed_fast(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    let s = setup(grid, x, y, opts)?;
+    let limits = limits_of(grid, &s, opts)?;
+    let mut target = vec![false; grid.z.len()];
+    target.par_chunks_mut(grid.cols).enumerate().for_each(|(r, row)| {
+        for (c, t) in row.iter_mut().enumerate() {
+            let z = grid.at(r, c);
+            *t = !z.is_nan()
+                && opts.max_distance.map_or(true, |m| within(&s, r as i64, c as i64, m))
+                && limits.as_ref().map_or(true, |l| l.admits(z, r as i64, c as i64));
+        }
+    });
+    let eye = crate::fast::Eye { u: s.ue, v: s.ve, z: s.ze, drop: s.drop, target_height: s.th, max_distance: opts.max_distance };
+    Ok(crate::fast::viewshed(grid, &eye, &target))
+}
+
+/// Every cell of the grid, for the observer `s` (in the grid's cell coordinates).
+fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
+    let mut lap = Lap::new();
+    let limits = limits_of(grid, s, opts)?;
     lap.lap("observer");
     let (rows, cols) = (grid.rows, grid.cols);
     let mut cells: Vec<(i64, i64)> = Vec::with_capacity(rows * cols);

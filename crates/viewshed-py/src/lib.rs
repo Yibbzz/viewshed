@@ -486,8 +486,65 @@ fn openness_py<'py>(
     Ok(PyArray1::from_vec(py, out).reshape([rows, cols])?.into_any())
 }
 
+/// Terrain (the Python class `viewshed.Terrain` wraps it).
+#[pyclass(name = "Terrain", frozen)]
+struct PyTerrain(vs::Terrain, usize, usize);
+
+fn mode(name: &str) -> PyResult<vs::Mode> {
+    match name {
+        "exact" => Ok(vs::Mode::Exact),
+        "fast" => Ok(vs::Mode::Fast),
+        _ => Err(PyValueError::new_err(format!("mode must be 'exact' or 'fast', got '{name}'"))),
+    }
+}
+
+#[pymethods]
+impl PyTerrain {
+    #[new]
+    fn new(dem: PyReadonlyArray2<'_, f64>, transform: [f64; 6], curvature: bool, refraction: f64, earth_radius: f64) -> PyResult<Self> {
+        let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
+        let t = vs::Terrain::new(dem.as_slice()?, rows, cols, transform).map_err(value_error)?;
+        Ok(PyTerrain(t.with_earth(vs::Earth { curvature, refraction, radius: earth_radius }), rows, cols))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn viewshed<'py>(
+        &self,
+        py: Python<'py>,
+        x: f64,
+        y: f64,
+        height: f64,
+        target_height: f64,
+        max_distance: Option<f64>,
+        min_distance: f64,
+        azimuth: Option<(f64, f64)>,
+        elevation: Option<(f64, f64)>,
+        mode_name: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let mut v = self.0.viewshed(vs::Observer { x, y, height }).target_height(target_height).min_distance(min_distance).mode(mode(mode_name)?);
+        if let Some(d) = max_distance {
+            v = v.max_distance(d);
+        }
+        if let Some((a, b)) = azimuth {
+            v = v.azimuth(a, b);
+        }
+        if let Some((a, b)) = elevation {
+            v = v.elevation(a, b);
+        }
+        let seen = py.detach(|| v.run()).map_err(value_error)?;
+        Ok(PyArray1::from_vec(py, seen).reshape([self.1, self.2])?.into_any())
+    }
+
+    fn line_of_sight(&self, py: Python<'_>, a: (f64, f64, f64), b: (f64, f64, f64), mode_name: &str) -> PyResult<bool> {
+        let o = |p: (f64, f64, f64)| vs::Observer { x: p.0, y: p.1, height: p.2 };
+        let m = mode(mode_name)?;
+        py.detach(|| self.0.line_of_sight(o(a), o(b), m)).map_err(value_error)
+    }
+}
+
 #[pymodule]
 fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyTerrain>()?;
     m.add_function(wrap_pyfunction!(viewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(reverse_viewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(ztv_py, m)?)?;
