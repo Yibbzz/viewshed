@@ -41,7 +41,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
 use crate::bilinear::{ifloor, rat};
-use crate::los::{end, End, LosOptions, Point};
+use crate::los::{end, end_f, End, LosOptions, Point};
 use crate::ztv::MaxPyramid;
 use crate::{Error, Grid};
 
@@ -83,14 +83,14 @@ pub fn fresnel_clearance(grid: &Grid, pairs: &[(Point, Point)], frequency: f64, 
         .par_iter()
         .enumerate()
         .map(|(i, (a, b))| {
-            let (ea, eb) = (end(grid, a, i)?, end(grid, b, i)?);
+            let (fa, fb) = (end_f(grid, a, i)?, end_f(grid, b, i)?);
             if !(a.height > 0.0 && b.height > 0.0) {
                 return Err(Error::ZeroPointHeight { pair: i });
             }
             if a.x == b.x && a.y == b.y {
                 return Err(Error::CoincidentPoints { pair: i });
             }
-            Ok(Link::new(grid, &pyramid, (a, &ea), (b, &eb), drop, lambda).solve())
+            Ok(Link::new(grid, &pyramid, (a, fa), (b, fb), drop, lambda).solve())
         })
         .collect()
 }
@@ -182,13 +182,23 @@ fn phi_lo(g: f64, wmin: f64, wmax: f64) -> f64 {
 }
 
 impl<'a> Link<'a> {
-    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, ea): (&'a Point, &End), (b, eb): (&'a Point, &End), drop: f64, lambda: f64) -> Self {
-        // rounded from the exact ends and differences: a difference of rounded ends could be
-        // far off for a short link, and so could the length
-        let f = |q: &BigRational| q.to_f64().unwrap_or(f64::NAN);
-        let fa = (f(&ea.u), f(&ea.v), f(&ea.z));
-        let (du, dv) = (&eb.u - &ea.u, &eb.v - &ea.v);
-        let (fdu, fdv) = (f(&du), f(&dv));
+    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, fa): (&'a Point, (f64, f64, f64)), (b, fb): (&'a Point, (f64, f64, f64)), drop: f64, lambda: f64) -> Self {
+        // From the map coordinates' difference (correctly rounded), so within 2U of the exact
+        // relatively, and 0 exactly when that is: the difference of the rounded ends could be
+        // far off for a short link, and so could the length.
+        let t = grid.transform;
+        let (fdu, fdv) = ((b.x - a.x) / t[1], (b.y - a.y) / t[5]);
+        // the line of cell centres the link is exactly on: the float is then within rounding
+        // of it, so only such links need exact arithmetic
+        let line = |p: f64, d: f64, of: fn(End) -> BigRational| -> Option<i64> {
+            if d != 0.0 || (p - p.round()).abs() > 1e-6 {
+                return None;
+            }
+            let q = of(end(grid, a, 0).expect("checked end"));
+            if q.is_integer() { Some(ifloor(&q)) } else { None }
+        };
+        let line_u = line(fa.0, fdu, |e| e.u);
+        let line_v = line(fa.1, fdv, |e| e.v);
         let res = grid.res();
         let d = fdu.hypot(fdv) * res;
         Link {
@@ -203,9 +213,9 @@ impl<'a> Link<'a> {
             fdu,
             fdv,
             fza: fa.2,
-            fzb: f(&eb.z),
-            line_u: if du.is_zero() && ea.u.is_integer() { Some(ifloor(&ea.u)) } else { None },
-            line_v: if dv.is_zero() && ea.v.is_integer() { Some(ifloor(&ea.v)) } else { None },
+            fzb: fb.2,
+            line_u,
+            line_v,
             fbend: drop * (fdu * fdu + fdv * fdv) * res * res,
             coord: fa.0.abs() + fa.1.abs() + fdu.abs() + fdv.abs() + 2.0,
             cells: fdu.abs() + fdv.abs(),
