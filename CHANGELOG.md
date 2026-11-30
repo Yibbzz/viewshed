@@ -2,6 +2,11 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## Unreleased
+
+### Fixed
+- `viewshed(surface="bilinear")` could hide a visible cell, or show a hidden one, when the observer was within rounding of a line of cell centres, beside an almost vertical step. The sightline's exact side of the line wasn't known, but two shortcuts relied on the rounded one. Affects releases 0.1.0 to 0.4.0; very unlikely on real terrain.
+
 ## 0.4.0 (2026-11-24)
 
 ### Added
