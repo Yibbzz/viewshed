@@ -42,7 +42,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
 use crate::limits::{Limits, Observer};
-use crate::{Error, Grid, Options};
+use crate::{Error, Grid, Options, Window};
 
 const U: f64 = f64::EPSILON / 2.0; // 2^-53
 const INFL: f64 = 1.0 + 64.0 * U;
@@ -2999,11 +2999,11 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
     lap.lap("x:exact");
 }
 
-pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+/// The observer: its floats, their errors and the exact values.
+fn setup(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Setup, Error> {
     if !grid.inside(x, y) {
         return Err(Error::ObserverOutside);
     }
-    let mut lap = Lap::new();
     let t = grid.transform;
     let half = BigRational::new(BigInt::from(1), BigInt::from(2));
     let ue_x = (rat(x) - rat(t[0])) / rat(t[1]) - &half;
@@ -3012,7 +3012,7 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
     let (ue, ve) = grid.frac(x, y);
     let ze_x = &ground + rat(opts.observer_height);
     let ze = ground.to_f64().unwrap() + opts.observer_height;
-    let s = Setup {
+    Ok(Setup {
         ue,
         ve,
         ze,
@@ -3025,15 +3025,108 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
         ue_x,
         ve_x,
         ze_x,
-    };
-    let limits = Limits::new(grid, opts, || Observer {
+    })
+}
+
+/// The same observer in the coordinates of a window whose first row and column are the
+/// grid's `r0`, `c0`. Only the exact position is shifted, by whole cells, so the observer is
+/// exactly the same point (a shifted geotransform would be rounded, and could move it); the
+/// floats are then the shifted ones with their errors measured again from the exact values.
+fn shifted(s: &Setup, r0: usize, c0: usize) -> Setup {
+    let ue_x = &s.ue_x - BigRational::from_integer(BigInt::from(c0));
+    let ve_x = &s.ve_x - BigRational::from_integer(BigInt::from(r0));
+    let (ue, ve) = (s.ue - c0 as f64, s.ve - r0 as f64);
+    Setup {
         ue,
         ve,
+        ze: s.ze,
+        e_ue: up(&(rat(ue) - &ue_x).abs()),
+        e_ve: up(&(rat(ve) - &ve_x).abs()),
+        e_ze: s.e_ze,
+        th: s.th,
+        drop: s.drop,
+        res: s.res,
+        ue_x,
+        ve_x,
+        ze_x: s.ze_x.clone(),
+    }
+}
+
+/// Cells of margin around the window `window` proves sufficient. The proof needs none.
+const WINDOW_MARGIN: i64 = 1;
+
+/// The window of an observer: every cell within `max` of it, and every cell that is a corner
+/// of a patch a sightline to one of them meets.
+///
+/// With (u, v) the observer's exact position in cells, m = max / res and k = ceil(m), a cell
+/// within `max` has |c - u| <= m, and so has every point of its sightline (they lie between u
+/// and c). Those points are in patches floor(u - m) ..= floor(u + m), whose corners are
+/// columns floor(u - m) ..= floor(u + m) + 1, inside floor(u) - k ..= floor(u) + k + 1. The
+/// same for the rows. A corner past the raster's border is read as the border cell, and the
+/// window's border is the raster's there, so it is the same cell. `extra` widens the window
+/// (the tests also narrow it, to see that they would notice).
+fn window(grid: &Grid, s: &Setup, max: Option<f64>, extra: i64) -> Window {
+    let whole = Window { r0: 0, c0: 0, rows: grid.rows, cols: grid.cols };
+    let Some(max) = max else { return whole };
+    // a NaN, infinite or very large distance: the whole raster is always right
+    if (max / s.res).partial_cmp(&((grid.rows + grid.cols + 2) as f64)) != Some(std::cmp::Ordering::Less) {
+        return whole;
+    }
+    let k = if max > 0.0 { (rat(max) / rat(s.res)).ceil().to_integer().to_i64().expect("small") } else { 0 };
+    let span = |p: &BigRational, n: usize| -> (usize, usize) {
+        let p = ifloor(p);
+        let clamp = |q: i64| q.clamp(0, n as i64 - 1) as usize;
+        let (a, b) = (clamp(p - k - extra), clamp(p + k + 1 + extra));
+        (a, b.max(a) - a + 1)
+    };
+    let (r0, rows) = span(&s.ve_x, grid.rows);
+    let (c0, cols) = span(&s.ue_x, grid.cols);
+    Window { r0, c0, rows, cols }
+}
+
+/// The viewshed on its own window only (the cells within `max_distance`, with a margin).
+///
+/// The answer for a cell is the exact truth for that cell's sightline, whatever floats and
+/// shortcuts led to it; and the truth depends only on the exact observer (position, height),
+/// the target, the curvature and the corners of the patches the sightline meets. The window
+/// has all of those corners ([`window`]) and exactly the same observer ([`shifted`]), so its
+/// answers are the whole raster's. The floats on the way may differ (they are relative to the
+/// window's origin); the exact values they bound don't.
+pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
+    viewshed_window_by(grid, x, y, opts, WINDOW_MARGIN)
+}
+
+fn viewshed_window_by(grid: &Grid, x: f64, y: f64, opts: &Options, extra: i64) -> Result<(Window, Vec<bool>), Error> {
+    let s = setup(grid, x, y, opts)?;
+    let win = window(grid, &s, opts.max_distance, extra);
+    if (win.rows, win.cols) == (grid.rows, grid.cols) {
+        return Ok((win, decide(grid, &s, opts)?));
+    }
+    let mut z = Vec::with_capacity(win.rows * win.cols);
+    for r in win.r0..win.r0 + win.rows {
+        let k = r * grid.cols + win.c0;
+        z.extend_from_slice(&grid.z[k..k + win.cols]);
+    }
+    // the transform is the whole raster's: `decide` works in cells and never looks at its origin
+    let sub = Grid { z: &z, rows: win.rows, cols: win.cols, transform: grid.transform };
+    Ok((win, decide(&sub, &shifted(&s, win.r0, win.c0), opts)?))
+}
+
+pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    decide(grid, &setup(grid, x, y, opts)?, opts)
+}
+
+/// Every cell of the grid, for the observer `s` (in the grid's cell coordinates).
+fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
+    let mut lap = Lap::new();
+    let limits = Limits::new(grid, opts, || Observer {
+        ue: s.ue,
+        ve: s.ve,
         e_ue: s.e_ue,
         e_ve: s.e_ve,
         ue_x: s.ue_x.clone(),
         ve_x: s.ve_x.clone(),
-        ze,
+        ze: s.ze,
         e_ze: s.e_ze,
         ze_x: Some(s.ze_x.clone()),
         snapped: false,
@@ -3047,7 +3140,7 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                 continue;
             }
             if let Some(max) = opts.max_distance {
-                if !within(&s, r as i64, c as i64, max) {
+                if !within(s, r as i64, c as i64, max) {
                     continue;
                 }
             }
@@ -3086,9 +3179,9 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
     let fits = (rows as u64 + 1) * (cols as u64 + 1) < (1u64 << 40)
         && ((((rows * rows + cols * cols) as f64).sqrt() / RING) as u64 + 4) < (1u64 << 24);
     if mode == Mode::Sector && fits {
-        sector_phase(grid, &s, &pyr, &cells, &mut seen, opts.observer_height, limits.is_some());
+        sector_phase(grid, s, &pyr, &cells, &mut seen, opts.observer_height, limits.is_some());
     } else if mode == Mode::Horizon && fits {
-        horizon_phase(grid, &s, &pyr, &cells, &mut seen);
+        horizon_phase(grid, s, &pyr, &cells, &mut seen);
     } else {
         let decided: Vec<(usize, bool)> = cells
             .par_chunks(512)
@@ -3097,7 +3190,7 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                 let mut blocker: Option<(i64, i64)> = None;
                 let mut out = Vec::with_capacity(chunk.len());
                 for &(r, c) in chunk {
-                    let cell = make_cell(&s, grid.at(r as usize, c as usize), r, c);
+                    let cell = make_cell(s, grid.at(r as usize, c as usize), r, c);
                     let idx = r as usize * cols + c as usize;
                     if let Some((br, bc)) = blocker {
                         if reuse_blocks(&cell, grid, br, bc) {
@@ -3111,7 +3204,7 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
                             blocker = Some((r0, c0));
                             false
                         }
-                        State::Undecided => !blocked_exact(grid, &s, &pyr, &cell, r, c),
+                        State::Undecided => !blocked_exact(grid, s, &pyr, &cell, r, c),
                         _ => true,
                     }));
                 }
@@ -3124,4 +3217,54 @@ pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Ve
         lap.lap("rows");
     }
     Ok(seen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window has to hold every cell the proof asks for: with the proof's window, or any
+    /// wider one, the answers are the full grid's; with one a cell narrower they are not.
+    /// (Checks that the comparison with the full grid would notice.)
+    #[test]
+    fn a_window_one_cell_too_small_is_caught() {
+        let n = 21;
+        let mut differ = [0usize; 4];
+        for k in 0..60usize {
+            let z: Vec<f64> = (0..n * n).map(|i| ((i * i * 7 + i * (k + 3)) % 11 / 5) as f64).collect();
+            let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
+            // on centres (whole distances put a target on the limit) and off them
+            let (dx, dy) = [(0.5, 0.5), (0.5, 0.5), (0.75, 0.5), (0.875, 0.625)][k % 4];
+            let (x, y) = ((7 + k % 6) as f64 + dx, (8 + k % 5) as f64 + dy);
+            let opts = Options { max_distance: Some([3.0, 5.0, 4.0, 4.5][k / 4 % 4]), curvature: k % 2 == 0, earth_radius: 200.0, ..Options::default() };
+            let full = viewshed(&g, x, y, &opts).unwrap();
+            for (j, extra) in [1, 0, -1, -2].into_iter().enumerate() {
+                let (w, seen) = viewshed_window_by(&g, x, y, &opts, extra).unwrap();
+                assert!(w.rows < n && w.cols < n);
+                differ[j] += (w.expand(&g, seen) != full) as usize;
+            }
+        }
+        assert_eq!(differ[..2], [0, 0], "the proof's window, and the margin");
+        assert!(differ[2] > 10 && differ[3] > 30, "a window 1 or 2 cells too small: {differ:?} of 60 differ");
+    }
+
+    /// The shifted observer is exactly the same point, where a shifted geotransform isn't.
+    #[test]
+    fn the_shifted_observer_is_the_same_point() {
+        let n = 500;
+        let z = vec![0.0; n * n];
+        let t = [430_123.37, 0.1, 0.0, 5_412_000.71, 0.0, -0.1];
+        let g = Grid::new(&z, n, n, t).unwrap();
+        let (x, y) = (430_123.37 + 33.333, 5_412_000.71 - 41.414);
+        let s = setup(&g, x, y, &Options::default()).unwrap();
+        let (r0, c0) = (350usize, 290usize);
+        let w = shifted(&s, r0, c0);
+        assert_eq!(&w.ue_x + BigRational::from_integer(BigInt::from(c0)), s.ue_x);
+        assert_eq!(&w.ve_x + BigRational::from_integer(BigInt::from(r0)), s.ve_x);
+        assert_eq!((w.e_ue, w.e_ve), (s.e_ue, s.e_ve)); // the float subtraction is exact
+        let naive = [t[0] + c0 as f64 * t[1], t[1], 0.0, t[3] + r0 as f64 * t[5], 0.0, t[5]];
+        let sub = Grid::new(&z[..100 * 100], 100, 100, naive).unwrap();
+        let moved = setup(&sub, x, y, &Options::default()).unwrap();
+        assert!(moved.ue_x != w.ue_x || moved.ve_x != w.ve_x);
+    }
 }

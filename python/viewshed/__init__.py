@@ -48,11 +48,22 @@ import numpy as np
 from . import _viewshed, reference
 
 __version__ = "0.4.0"
-__all__ = ["viewshed", "reverse_viewshed", "intervisible", "fresnel_clearance", "cumulative", "visibility_index", "ztv", "shadow", "horizon_map", "sky_view_factor", "openness", "sun_hours", "sun_position", "MEAN_EARTH_RADIUS", "reference"]
+__all__ = ["viewshed", "reverse_viewshed", "intervisible", "fresnel_clearance", "cumulative", "visibility_index", "ztv", "shadow", "horizon_map", "sky_view_factor", "openness", "sun_hours", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference"]
 
 MEAN_EARTH_RADIUS = _viewshed.MEAN_EARTH_RADIUS
 """IUGG mean earth radius in metres, the default `earth_radius`. GRASS uses the
 semi-major axis of its location's ellipsoid instead (6377563.396 for EPSG:27700)."""
+
+
+Cancelled = _viewshed.Cancelled
+"""Raised by `cumulative` and `visibility_index` when their `progress` callback returns
+False (a RuntimeError)."""
+
+
+def _progress(progress):
+    if progress is not None and not callable(progress):
+        raise TypeError("progress must be callable (or None)")
+    return progress
 
 
 def _dem(dem):
@@ -228,16 +239,26 @@ def fresnel_clearance(dem, transform, a, b, frequency, curvature=True, refractio
 
 def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0,
                max_distance=None, curvature=True, refraction=0.13,
-               earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0):
+               earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed",
+               min_distance=0.0, progress=None):
     """For every cell, how many of `observers` can see it. A uint32 array shaped like `dem`.
 
     observers: (x, y) or (x, y, eye height above the surface) each, e.g. points along a
         walking route or a set of viewpoints; (x, y) points use `observer_height`.
     target_height, max_distance, curvature, refraction, earth_radius, surface,
     min_distance: as for `viewshed`.
+    progress: None, or a function called as progress(done, total) while observers finish,
+        on the calling thread. `done` increases from call to call and ends at `total`;
+        values can be skipped (a slow callback doesn't slow the work down). If it returns
+        False the run stops and raises `Cancelled`; if it raises, the run stops and the
+        exception propagates. Don't modify `dem` from it.
 
     Exactly the sum of one `viewshed` per observer (so exact in the same sense), spread
-    over all cores. No-data cells are 0. A bad observer raises ValueError naming its index.
+    over all cores; the result doesn't depend on the number of cores. With a max_distance
+    each observer only costs the window within it, in time and memory. No-data cells are
+    0. A bad observer raises ValueError naming its index (the lowest, if several are bad).
+    Ctrl-C stops the run (from the main thread); stopping waits for the observers in
+    flight, at most one per core.
     """
     _heights(("observer_height", observer_height), ("target_height", target_height))
     obs = []
@@ -252,12 +273,13 @@ def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0
         obs.append(tuple(p))
     return _viewshed.cumulative(_dem(dem), _transform(transform), obs, float(target_height),
                                 _distance(max_distance), bool(curvature), float(refraction),
-                                float(earth_radius), str(surface), float(min_distance))
+                                float(earth_radius), str(surface), _progress(progress))
 
 
 def visibility_index(dem, transform, stride=10, observer_height=1.6, target_height=0.0,
                      max_distance=None, curvature=True, refraction=0.13,
-                     earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0):
+                     earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed", min_distance=0.0,
+                     progress=None):
     """How visible is each cell from the landscape around it? A float64 array shaped like
     `dem`: the fraction (0 to 1) of sample observers that can see the cell; NaN on no-data.
 
@@ -266,6 +288,7 @@ def visibility_index(dem, transform, stride=10, observer_height=1.6, target_heig
     an observer (the "total viewshed"). The cost is one viewshed per observer, so on large
     rasters use a stride and a `max_distance` (cells beyond it count as not seen, so values
     near the raster's edge are lower).
+    progress: as for `cumulative` (called with the number of sample observers).
     Other arguments as for `viewshed`. Exact: the sum of exact viewsheds.
     """
     _heights(("observer_height", observer_height), ("target_height", target_height))
@@ -275,7 +298,8 @@ def visibility_index(dem, transform, stride=10, observer_height=1.6, target_heig
                                          float(observer_height), float(target_height),
                                          _distance(max_distance), bool(curvature),
                                          float(refraction), float(earth_radius), str(surface),
-                                         float(min_distance))
+                                         float(min_distance),
+                                 _progress(progress))
     return frac
 
 

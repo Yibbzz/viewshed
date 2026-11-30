@@ -49,7 +49,7 @@ pub use horizon::{horizon_map, HorizonOptions};
 #[doc(hidden)]
 pub use horizon::horizon_rise_vec;
 pub use los::{intervisible, LosOptions, Point};
-pub use multi::{cumulative, visibility_index};
+pub use multi::{cumulative, cumulative_with_progress, visibility_index, visibility_index_with_progress};
 pub use shadow::{shadow, ShadowOptions, Sun};
 pub use sky::{openness, sky_view_factor, Openness, OpennessOptions, SkyOptions, SkyViewFactor};
 #[doc(hidden)]
@@ -113,6 +113,8 @@ pub enum Error {
     InvalidElevationRange,
     /// `min_distance`, `azimuth` or `elevation` set for a reverse viewshed.
     LimitsNotSupported,
+    /// The progress callback asked to stop.
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -145,6 +147,7 @@ impl fmt::Display for Error {
             Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
             Error::LimitsNotSupported => write!(f, "min_distance, azimuth and elevation limits are not supported for reverse viewsheds"),
+            Error::Cancelled => write!(f, "cancelled"),
         }
     }
 }
@@ -345,6 +348,41 @@ pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>
     match opts.surface {
         Surface::RViewshed => sweep::viewshed(grid, x, y, opts),
         Surface::Bilinear => bilinear::viewshed(grid, x, y, opts),
+    }
+}
+
+/// The part of a raster one observer's viewshed can be visible in: rows `r0..r0 + rows`,
+/// columns `c0..c0 + cols`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub(crate) r0: usize,
+    pub(crate) c0: usize,
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
+}
+
+impl Window {
+    /// A window's cells in the whole grid (cells outside the window are not visible).
+    pub(crate) fn expand(&self, grid: &Grid, seen: Vec<bool>) -> Vec<bool> {
+        if (self.rows, self.cols) == (grid.rows, grid.cols) {
+            return seen;
+        }
+        let mut out = vec![false; grid.rows * grid.cols];
+        for (i, row) in seen.chunks_exact(self.cols).enumerate() {
+            let k = (self.r0 + i) * grid.cols + self.c0;
+            out[k..k + self.cols].copy_from_slice(row);
+        }
+        out
+    }
+}
+
+/// [`viewshed`] restricted to the window within `max_distance`: expanding it gives
+/// `viewshed`'s answer, for the memory and (nearly) the time of the window alone. Why the
+/// answers are identical is argued at each surface's `viewshed_window`.
+pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
+    match opts.surface {
+        Surface::RViewshed => sweep::viewshed_window(grid, x, y, opts),
+        Surface::Bilinear => bilinear::viewshed_window(grid, x, y, opts),
     }
 }
 

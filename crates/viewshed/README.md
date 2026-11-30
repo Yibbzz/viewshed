@@ -79,6 +79,10 @@ let (vi, n_observers) = visibility_index(&grid, 20, &opts).unwrap();            
 
 Both are exactly the sum of one viewshed per observer, on either surface model, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (4 cores, on a busy machine), 100 observers take about 10 s with the default surface and 23 s with `"bilinear"`; a visibility index with an observer on every 20th cell (2,500 observers) about 4 minutes with the default surface. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
 
+With a `max_distance` each observer only costs the window within it, in time and in memory: the counts are one array shared by all threads, and at most one viewshed per thread is in flight, so the number of observers and the size of the raster don't multiply the memory. The result is identical to summing whole-raster viewsheds, and doesn't depend on the number of cores.
+
+`cumulative_with_progress` and `visibility_index_with_progress` take a callback `&(dyn Fn(usize, usize) -> bool + Sync)`, called with (done, total) as observers finish; returning `false` stops the run with `Error::Cancelled`.
+
 ## Line of sight between points
 
 `intervisible` decides exactly whether pairs of points can see each other: radio masts, sensors, any two points anywhere in the raster, each at a height above the ground.

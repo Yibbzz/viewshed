@@ -278,3 +278,17 @@ def test_cumulative_and_index_take_min_distance(surface):
     allobs = [(c + 0.5, 8.5 - r) for r in range(0, 9, 4) for c in range(0, 9, 4)]
     want = viewshed.cumulative(z, gt, allobs, **kw) / 9
     assert (viewshed.visibility_index(z, gt, stride=4, **kw) == want).all()
+
+
+@pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
+@pytest.mark.parametrize("max_distance", [2.5, 6.0, 12.0])
+def test_windowed_sums_take_min_distance(surface, max_distance):
+    import viewshed
+    z = np.random.default_rng(5).integers(0, 4, (40, 37)).astype(float)
+    gt = (1e5, 1.0, 0.0, 4e6, 0.0, -1.0)
+    obs = [(1e5 + 37 * a, 4e6 - 40 * b) for a, b in np.random.default_rng(6).uniform(0.001, 0.999, (25, 2))]
+    obs += [(1e5 + 4.5, 4e6 - 8.5), (1e5 + 36.5, 4e6 - 39.5)]
+    for lo in (0.5, 1.0, 2.0, 5.0, 20.0):
+        kw = dict(min_distance=lo, max_distance=max_distance, surface=surface)
+        want = sum(viewshed.viewshed(z, gt, o, **kw).astype(np.uint32) for o in obs)
+        assert (viewshed.cumulative(z, gt, obs, **kw) == want).all()

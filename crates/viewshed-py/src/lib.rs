@@ -5,8 +5,12 @@
 //! Every call borrows the NumPy array without copying (it must be C-contiguous
 //! float64; the Python layer makes sure) and releases the GIL while it computes.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::Duration;
+
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use ::viewshed as vs;
 use vs::{Grid, HorizonOptions, LosOptions, Openness, OpennessOptions, Options, Point, ShadowOptions, SkyOptions, SkyViewFactor, Sun, Surface, ZtvMethod, ZtvOptions, ZtvTarget};
@@ -21,6 +25,72 @@ fn surface(name: &str) -> PyResult<Surface> {
         "bilinear" => Ok(Surface::Bilinear),
         _ => Err(PyValueError::new_err(format!("unknown surface {name:?}: use 'rviewshed' or 'bilinear'"))),
     }
+}
+
+pyo3::create_exception!(viewshed, Cancelled, PyRuntimeError, "A progress callback returned False.");
+
+/// How long Ctrl-C can go unnoticed while nothing else wakes the calling thread.
+const SIGNAL_POLL: Duration = Duration::from_millis(50);
+
+/// Run `job` (a many-observers computation, given a Rust progress callback) without the GIL,
+/// on a thread of its own, while this thread makes the Python calls: `progress(done, total)`
+/// and the signal checks (Python runs signal handlers on its main thread only, so Ctrl-C
+/// works when that is the caller). Everything Python happens on the calling thread, where
+/// an exception can propagate, and no thread of the pool ever waits for the GIL, so there is
+/// nothing to deadlock: a callback may call any function of this package, or start threads.
+/// If the callback returns False or raises, or a signal handler raises, the job is told to
+/// stop and waited for (the observers in flight finish), and that is what is raised. The
+/// callback gets the newest count each time, so it can skip values and never delays the job.
+fn run_with_progress<T: Send>(
+    py: Python<'_>,
+    progress: Option<Bound<'_, PyAny>>,
+    job: impl FnOnce(&(dyn Fn(usize, usize) -> bool + Sync)) -> Result<T, vs::Error> + Send,
+) -> PyResult<T> {
+    let progress: Option<Py<PyAny>> = progress.map(Bound::unbind);
+    py.detach(move || {
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = channel();
+        std::thread::scope(|s| {
+            let stop = &stop;
+            let job = s.spawn(move || {
+                // tx is dropped with this closure: the receiver below then ends
+                job(&move |done, total| {
+                    let _ = tx.send((done, total));
+                    !stop.load(Ordering::SeqCst)
+                })
+            });
+            let mut raised: Option<PyErr> = None;
+            loop {
+                let newest = match rx.recv_timeout(SIGNAL_POLL) {
+                    Ok(first) => Some(rx.try_iter().last().unwrap_or(first)),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                if raised.is_some() {
+                    continue; // only waiting for the job to stop
+                }
+                let called = Python::attach(|py| {
+                    py.check_signals()?;
+                    if let (Some((done, total)), Some(f)) = (newest, &progress) {
+                        let answer = f.bind(py).call1((done, total))?;
+                        if matches!(answer.extract::<bool>(), Ok(false)) {
+                            return Err(Cancelled::new_err("cancelled by the progress callback"));
+                        }
+                    }
+                    Ok(())
+                });
+                if let Err(e) = called {
+                    raised = Some(e);
+                    stop.store(true, Ordering::SeqCst);
+                }
+            }
+            let result = job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            match raised {
+                Some(e) => Err(e),
+                None => result.map_err(value_error),
+            }
+        })
+    })
 }
 
 /// Visible mask (bool, the DEM's shape) from one observer.
@@ -288,17 +358,16 @@ fn cumulative_py<'py>(
     earth_radius: f64,
     surface_name: &str,
     min_distance: f64,
+    progress: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
     let z = dem.as_slice()?;
     let obs: Vec<Point> = observers.into_iter().map(|(x, y, height)| Point { x, y, height }).collect();
     let opts = Options { target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
-    let counts = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::cumulative(&grid, &obs, &opts)
-        })
-        .map_err(value_error)?;
+    let counts = run_with_progress(py, progress, |report| {
+        let grid = Grid::new(z, rows, cols, transform)?;
+        vs::cumulative_with_progress(&grid, &obs, &opts, report)
+    })?;
     Ok(PyArray1::from_vec(py, counts).reshape([rows, cols])?.into_any())
 }
 
@@ -319,16 +388,15 @@ fn visibility_index_py<'py>(
     earth_radius: f64,
     surface_name: &str,
     min_distance: f64,
+    progress: Option<Bound<'py, PyAny>>,
 ) -> PyResult<(Bound<'py, PyAny>, usize)> {
     let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
     let z = dem.as_slice()?;
     let opts = Options { observer_height, target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
-    let (frac, k) = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::visibility_index(&grid, stride, &opts)
-        })
-        .map_err(value_error)?;
+    let (frac, k) = run_with_progress(py, progress, |report| {
+        let grid = Grid::new(z, rows, cols, transform)?;
+        vs::visibility_index_with_progress(&grid, stride, &opts, report)
+    })?;
     Ok((PyArray1::from_vec(py, frac).reshape([rows, cols])?.into_any(), k))
 }
 
@@ -434,6 +502,7 @@ fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sun_hours_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_position_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_samples_py, m)?)?;
+    m.add("Cancelled", m.py().get_type::<Cancelled>())?;
     m.add("MEAN_EARTH_RADIUS", vs::MEAN_EARTH_RADIUS)?;
     Ok(())
 }
