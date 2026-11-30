@@ -72,6 +72,7 @@ pub fn horizon_rise_vec(grid: &Grid, v: [f64; 2], opts: &HorizonOptions) -> Resu
         return Err(Error::InvalidTargetHeight);
     }
     let k = if opts.curvature { (1.0 - opts.refraction) / (2.0 * opts.earth_radius) } else { 0.0 };
+    crate::check_drop(k)?;
     if k < 0.0 || !k.is_finite() {
         return Err(Error::UnsupportedRefraction);
     }

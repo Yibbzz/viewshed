@@ -109,6 +109,8 @@ pub enum Error {
     InvalidMinDistance,
     /// A height that is infinite (no-data is NaN).
     InfiniteHeight { row: usize, col: usize },
+    /// A refraction and earth radius that don't give a finite curvature drop.
+    InvalidCurvature,
     /// A maximum distance that is NaN.
     InvalidMaxDistance,
     /// An azimuth limit that isn't finite.
@@ -149,6 +151,7 @@ impl fmt::Display for Error {
             Error::InvalidAzimuthCount => write!(f, "the number of directions must be at least 1"),
             Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
             Error::InfiniteHeight { row, col } => write!(f, "the height at row {row}, column {col} is infinite (use NaN for no-data)"),
+            Error::InvalidCurvature => write!(f, "refraction and earth_radius must give a finite curvature drop"),
             Error::InvalidMaxDistance => write!(f, "max_distance must not be NaN"),
             Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
@@ -354,6 +357,7 @@ fn line_of_sight_curved(grid: &Grid, eye: [f64; 3], target: [f64; 3], drop: f64)
 ///
 /// Returns one `bool` per cell, row-major, same shape as the grid.
 pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    check_options(opts)?;
     match opts.surface {
         Surface::RViewshed => sweep::viewshed(grid, x, y, opts),
         Surface::Bilinear => bilinear::viewshed(grid, x, y, opts),
@@ -389,6 +393,7 @@ impl Window {
 /// `viewshed`'s answer, for the memory and (nearly) the time of the window alone. Why the
 /// answers are identical is argued at each surface's `viewshed_window`.
 pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
+    check_options(opts)?;
     match opts.surface {
         Surface::RViewshed => sweep::viewshed_window(grid, x, y, opts),
         Surface::Bilinear => bilinear::viewshed_window(grid, x, y, opts),
@@ -419,6 +424,7 @@ pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Re
 /// `min_distance`, `azimuth` and `elevation` describe an observer's field of view and
 /// aren't supported here: setting one is [`Error::LimitsNotSupported`].
 pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    check_options(opts)?;
     if limits::any(opts) {
         return Err(Error::LimitsNotSupported);
     }
@@ -446,6 +452,18 @@ pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<V
     }
 }
 
+fn check_options(opts: &Options) -> Result<(), Error> {
+    if opts.max_distance.is_some_and(f64::is_nan) {
+        return Err(Error::InvalidMaxDistance);
+    }
+    check_drop(opts.drop_factor())
+}
+
+/// The curvature drop factor has to be a number (checked before anything is computed).
+pub(crate) fn check_drop(drop: f64) -> Result<(), Error> {
+    if drop.is_finite() { Ok(()) } else { Err(Error::InvalidCurvature) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +472,21 @@ mod tests {
 
     fn flat(h: f64) -> Vec<f64> {
         vec![h; 41 * 41]
+    }
+
+    #[test]
+    fn nan_options_are_errors() {
+        let z = flat(0.0);
+        let g = Grid::new(&z, 41, 41, GT).unwrap();
+        for surface in [Surface::RViewshed, Surface::Bilinear] {
+            let o = Options { max_distance: Some(f64::NAN), surface, ..Options::default() };
+            let p = [Point { x: 20.5, y: 20.5, height: 1.0 }];
+            assert_eq!(viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
+            assert_eq!(reverse_viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
+            assert_eq!(cumulative(&g, &p, &o), Err(Error::InvalidMaxDistance));
+            let o = Options { refraction: f64::NAN, surface, ..Options::default() };
+            assert_eq!(viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidCurvature));
+        }
     }
 
     #[test]

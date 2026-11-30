@@ -162,9 +162,7 @@ fn elevations(range: Option<(f64, f64)>) -> Result<(Bound, Bound), Error> {
 
 /// Are the limits of `opts` valid? (The callers check before doing any work.)
 pub(crate) fn validate(opts: &Options) -> Result<(), Error> {
-    if opts.max_distance.is_some_and(f64::is_nan) {
-        return Err(Error::InvalidMaxDistance);
-    }
+    crate::check_options(opts)?;
     if !(opts.min_distance >= 0.0 && opts.min_distance.is_finite()) {
         return Err(Error::InvalidMinDistance);
     }

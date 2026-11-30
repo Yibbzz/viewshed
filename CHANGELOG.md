@@ -13,6 +13,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - **Cropped results.** `viewshed(..., crop=True)` returns `(visible, window)`: the part of the result around every cell within `max_distance`, and its row and column slices.
 
 ### Fixed
+- A refraction or earth radius that gives no finite curvature drop (NaN, or a radius of 0) is now an error in every function; some panicked.
 - `viewshed(surface="bilinear")` could hide a visible cell, or show a hidden one, when the observer was within rounding of a line of cell centres, beside an almost vertical step. The sightline's exact side of the line wasn't known, but two shortcuts relied on the rounded one. Affects releases 0.1.0 to 0.4.0; very unlikely on real terrain.
 - Infinite heights are now an error in every function; some panicked on them or ignored them. No-data stays NaN.
 - `visibility_index(surface="bilinear")` failed when a cell's centre beside no-data rounded onto the no-data side. Such a cell now looks from its exact centre.
@@ -25,6 +26,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - README: corrected the comparison with GRASS `r.horizon`, which rotates its directions by the grid convergence.
 
 ### Breaking (Rust only)
+- `Error` has new variants: `InvalidFrequency`, `ZeroPointHeight`, `CoincidentPoints`, `InvalidAzimuthCount`, `InvalidMinDistance`, `InvalidMaxDistance`, `InvalidAzimuthRange`, `InvalidElevationRange`, `LimitsNotSupported`, `Cancelled`, `InfiniteHeight` and `InvalidCurvature`.
 - `Options` has new public fields, `min_distance`, `azimuth` and `elevation`.
 - `HorizonOptions` has a new public field, `max_distance`. A struct literal that names every field needs it, or `..Default::default()`.
 

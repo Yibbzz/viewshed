@@ -63,6 +63,7 @@ impl LosOptions {
 pub fn intervisible(grid: &Grid, pairs: &[(Point, Point)], opts: &LosOptions) -> Result<Vec<bool>, Error> {
     let pyramid = MaxPyramid::new(grid);
     let drop = opts.drop_factor();
+    crate::check_drop(drop)?;
     pairs
         .par_iter()
         .enumerate()

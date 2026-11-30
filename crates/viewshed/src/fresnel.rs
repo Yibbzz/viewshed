@@ -77,6 +77,7 @@ pub fn fresnel_clearance(grid: &Grid, pairs: &[(Point, Point)], frequency: f64, 
     }
     let pyramid = MaxPyramid::new(grid);
     let drop = opts.drop_factor();
+    crate::check_drop(drop)?;
     let lambda = SPEED_OF_LIGHT / frequency;
     pairs
         .par_iter()

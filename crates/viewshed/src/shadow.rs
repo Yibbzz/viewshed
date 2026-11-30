@@ -135,6 +135,7 @@ pub fn shadow_vec(grid: &Grid, v: [f64; 3], opts: &ShadowOptions) -> Result<Vec<
         return Err(Error::InvalidTargetHeight);
     }
     let k = opts.drop_factor();
+    crate::check_drop(k)?;
     if k < 0.0 {
         return Err(Error::UnsupportedRefraction);
     }

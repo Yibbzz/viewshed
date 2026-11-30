@@ -45,3 +45,22 @@ def test_infinite_heights_are_errors(h):
                  lambda: viewshed.cumulative(z, gt, [a]), lambda: viewshed.ztv(z, gt, [a])):
         with pytest.raises(ValueError, match="row 2, column 3 is infinite"):
             call()
+
+
+@pytest.mark.parametrize("kw", [dict(refraction=np.nan), dict(refraction=np.inf), dict(earth_radius=np.nan), dict(earth_radius=0.0)])
+@pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
+def test_curvature_that_is_not_a_number_is_an_error(kw, surface):
+    z, gt = np.zeros((9, 9)), (0.0, 1.0, 0.0, 9.0, 0.0, -1.0)
+    a, b = (4.5, 4.5, 1.0), (6.5, 6.5, 1.0)
+    s = dict(surface=surface)
+    calls = [lambda k: viewshed.viewshed(z, gt, a[:2], **s, **k), lambda k: viewshed.reverse_viewshed(z, gt, a[:2], **s, **k),
+             lambda k: viewshed.cumulative(z, gt, [a], **s, **k), lambda k: viewshed.visibility_index(z, gt, stride=4, **s, **k),
+             lambda k: viewshed.ztv(z, gt, [a], **k), lambda k: viewshed.ztv(z, gt, [a], method="reciprocal", **k),
+             lambda k: viewshed.intervisible(z, gt, a, b, **k), lambda k: viewshed.fresnel_clearance(z, gt, a, b, 1e9, **k),
+             lambda k: viewshed.horizon_map(z, gt, 30.0, **k), lambda k: viewshed.sky_view_factor(z, gt, azimuths=4, **k),
+             lambda k: viewshed.shadow(z, gt, azimuth=30.0, elevation=5.0, **k)]
+    for call in calls:
+        with pytest.raises(ValueError, match="curvature"):
+            call(kw)
+        call(dict(kw, curvature=False))                   # not used then
+        call(dict(earth_radius=np.inf))                   # a flat earth

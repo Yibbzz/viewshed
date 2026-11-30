@@ -83,6 +83,7 @@ impl ZtvOptions {
 /// For every cell, how many of `targets` are visible from it. Row-major, the
 /// grid's shape. No-data cells get 0.
 pub fn ztv(grid: &Grid, targets: &[ZtvTarget], opts: &ZtvOptions) -> Result<Vec<u32>, Error> {
+    crate::check_drop(opts.view().drop_factor())?;
     let t = &grid.transform;
     let mut cells = Vec::with_capacity(targets.len());
     for tg in targets {
