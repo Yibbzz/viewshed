@@ -143,6 +143,8 @@ def viewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
         <= 90. -90 and 90 don't limit their end.
     Directions and distances run from the observer (the centre of its cell for "rviewshed")
     to the cell's centre. At distance 0 there is no direction, so only min_distance applies.
+    Cells count as exactly square, with the column width; for "rviewshed", min_distance is compared
+    with the rounded distance (as max_distance is).
 
     crop: return (visible, window) instead: window is the (rows, columns) slices around every
         cell within max_distance, and visible is the full result's `[window]`.
@@ -295,7 +297,8 @@ def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0
         obs.append(tuple(p))
     return _viewshed.cumulative(_dem(dem), _transform(transform), obs, float(target_height),
                                 _distance(max_distance), bool(curvature), float(refraction),
-                                float(earth_radius), str(surface), _progress(progress))
+                                float(earth_radius), str(surface), float(min_distance),
+                                _progress(progress))
 
 
 def visibility_index(dem, transform, stride=10, observer_height=1.6, target_height=0.0,

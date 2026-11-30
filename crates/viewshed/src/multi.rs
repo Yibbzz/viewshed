@@ -57,6 +57,8 @@ struct Reporter<'a> {
     done: AtomicUsize,
     /// the last value reported; held during a call
     last: Mutex<usize>,
+    /// set once the callback has asked to stop (while `last` is still held)
+    cancelled: AtomicBool,
 }
 
 impl Reporter<'_> {
@@ -69,7 +71,24 @@ impl Reporter<'_> {
             return true;
         }
         *last = done;
-        (self.f)(done, self.total)
+        if self.cancelled.load(Ordering::SeqCst) {
+            return false;
+        }
+        let go_on = (self.f)(done, self.total);
+        if !go_on {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
+        go_on
+    }
+}
+
+struct StopOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
     }
 }
 
@@ -77,7 +96,7 @@ fn sum(grid: &Grid, observers: &[Point], opts: &Options, progress: Option<Progre
     limits::validate(opts)?;
     let total = observers.len();
     let counts: Vec<AtomicU32> = (0..grid.rows * grid.cols).map(|_| AtomicU32::new(0)).collect();
-    let reporter = progress.map(|f| Reporter { f, total, done: AtomicUsize::new(0), last: Mutex::new(0) });
+    let reporter = progress.map(|f| Reporter { f, total, done: AtomicUsize::new(0), last: Mutex::new(0), cancelled: AtomicBool::new(false) });
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let cancelled = AtomicBool::new(false);
@@ -86,7 +105,9 @@ fn sum(grid: &Grid, observers: &[Point], opts: &Options, progress: Option<Progre
     // iterator: a thread waiting inside a viewshed picks up other tasks, and so could start
     // any number of viewsheds; here there are never more in flight than tasks.
     let work = || {
-        while !stop.load(Ordering::SeqCst) {
+        // a panic in one observer stops the others too
+        let _guard = StopOnPanic(&stop);
+        while !stop.load(Ordering::SeqCst) && !reporter.as_ref().is_some_and(|r| r.cancelled.load(Ordering::SeqCst)) {
             let i = next.fetch_add(1, Ordering::SeqCst);
             let Some(p) = observers.get(i) else { break };
             let o = Options { observer_height: p.height, ..opts.clone() };

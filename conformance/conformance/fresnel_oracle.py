@@ -90,11 +90,18 @@ def _changes(seq, t):
     return sum(1 for a, b in zip(signs, signs[1:]) if (a > 0) != (b > 0))
 
 
-def _roots(p, lo, hi, width=Fraction(1, 2 ** 120)):
+def _roots(p, lo, hi, width=Fraction(1, 2 ** 300)):
     """Brackets [u, v] (lo <= u <= v <= hi), each holding one distinct root of p in (lo, hi]."""
     if len(p) < 2:
         return []
     seq = _sturm(p)
+    if len(seq[-1]) > 1:                              # gcd(p, p'): divide multiple roots out
+        g, rest, quot = seq[-1], list(p), [Fraction(0)] * (len(p) + 1 - len(seq[-1]))
+        for k in reversed(range(len(quot))):
+            quot[k] = rest[k + len(g) - 1] / g[-1]
+            for i, x in enumerate(g):
+                rest[k + i] -= quot[k] * x
+        return _roots(_trim(quot), lo, hi, width)
     out = []
     stack = [(lo, hi)]
     while stack:

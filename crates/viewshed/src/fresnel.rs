@@ -41,7 +41,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
 use crate::bilinear::{ifloor, rat};
-use crate::los::{end, end_f, LosOptions, Point};
+use crate::los::{end, End, LosOptions, Point};
 use crate::ztv::MaxPyramid;
 use crate::{Error, Grid};
 
@@ -82,15 +82,14 @@ pub fn fresnel_clearance(grid: &Grid, pairs: &[(Point, Point)], frequency: f64, 
         .par_iter()
         .enumerate()
         .map(|(i, (a, b))| {
-            let fa = end_f(grid, a, i)?;
-            let fb = end_f(grid, b, i)?;
+            let (ea, eb) = (end(grid, a, i)?, end(grid, b, i)?);
             if !(a.height > 0.0 && b.height > 0.0) {
                 return Err(Error::ZeroPointHeight { pair: i });
             }
             if a.x == b.x && a.y == b.y {
                 return Err(Error::CoincidentPoints { pair: i });
             }
-            Ok(Link::new(grid, &pyramid, (a, fa), (b, fb), drop, lambda).solve())
+            Ok(Link::new(grid, &pyramid, (a, &ea), (b, &eb), drop, lambda).solve())
         })
         .collect()
 }
@@ -106,6 +105,8 @@ struct Pat {
     s_lo: f64,
     s_hi: f64,
     own: Option<(f64, f64)>,
+    /// no longer than the crossings' rounding
+    sliver: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +152,9 @@ struct Link<'a> {
     fza: f64,
     fzb: f64,
     fbend: f64,
+    /// the column (row) of cell centres the link lies exactly on, if any
+    line_u: Option<i64>,
+    line_v: Option<i64>,
     /// magnitude of grid coordinates along the link (for rounding bounds), in cells
     coord: f64,
     cells: f64,
@@ -177,8 +181,13 @@ fn phi_lo(g: f64, wmin: f64, wmax: f64) -> f64 {
 }
 
 impl<'a> Link<'a> {
-    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, fa): (&'a Point, (f64, f64, f64)), (b, fb): (&'a Point, (f64, f64, f64)), drop: f64, lambda: f64) -> Self {
-        let (fdu, fdv) = (fb.0 - fa.0, fb.1 - fa.1);
+    fn new(grid: &'a Grid<'a>, pyr: &'a MaxPyramid, (a, ea): (&'a Point, &End), (b, eb): (&'a Point, &End), drop: f64, lambda: f64) -> Self {
+        // rounded from the exact ends and differences: a difference of rounded ends could be
+        // far off for a short link, and so could the length
+        let f = |q: &BigRational| q.to_f64().unwrap_or(f64::NAN);
+        let fa = (f(&ea.u), f(&ea.v), f(&ea.z));
+        let (du, dv) = (&eb.u - &ea.u, &eb.v - &ea.v);
+        let (fdu, fdv) = (f(&du), f(&dv));
         let res = grid.res();
         let d = fdu.hypot(fdv) * res;
         Link {
@@ -193,7 +202,9 @@ impl<'a> Link<'a> {
             fdu,
             fdv,
             fza: fa.2,
-            fzb: fb.2,
+            fzb: f(&eb.z),
+            line_u: if du.is_zero() && ea.u.is_integer() { Some(ifloor(&ea.u)) } else { None },
+            line_v: if dv.is_zero() && ea.v.is_integer() { Some(ifloor(&ea.v)) } else { None },
             fbend: drop * (fdu * fdu + fdv * fdv) * res * res,
             coord: fa.0.abs() + fa.1.abs() + fdu.abs() + fdv.abs() + 2.0,
             cells: fdu.abs() + fdv.abs(),
@@ -222,7 +233,10 @@ impl<'a> Link<'a> {
         let mut exact: Vec<(f64, f64)> = Vec::new();
         let mut heap = BinaryHeap::new();
         let useful = |lo: f64, best: f64| -> bool { lo < f64::INFINITY && !(lo >= best - self.tol(best)) };
-        let l0 = self.stretch_lo(0.0, 1.0);
+        // a bound that overflowed to NaN is none
+        let bound = |lo: f64| if lo.is_nan() { f64::NEG_INFINITY } else { lo };
+        let limit = 5_000.0 + 20.0 * self.cells;
+        let l0 = bound(self.stretch_lo(0.0, 1.0));
         if useful(l0, best) {
             heap.push(Node { lo: l0, kind: Kind::Stretch(0.0, 1.0) });
         }
@@ -233,9 +247,23 @@ impl<'a> Link<'a> {
             }
             let node = heap.pop().expect("peeked");
             pops += 1;
-            if pops > 1_000_000 {
-                // a safety net, not expected: the rest exactly
-                exact.push((0.0, 1.0));
+            if pops as f64 > limit {
+                // the floats converge too slowly: what is left exactly
+                for n in std::iter::once(node).chain(heap.drain()).filter(|n| useful(n.lo, best)) {
+                    exact.push(match n.kind {
+                        Kind::Stretch(x, y) => (x, y),
+                        Kind::Piece(i, x, y) => (pats[i].tp + x, pats[i].tp + y),
+                    });
+                }
+                exact.sort_by(|x, y| x.0.total_cmp(&y.0));
+                let mut merged: Vec<(f64, f64)> = Vec::new();
+                for (x, y) in exact.drain(..) {
+                    match merged.last_mut() {
+                        Some(m) if x <= m.1 => m.1 = m.1.max(y),
+                        _ => merged.push((x, y)),
+                    }
+                }
+                exact = merged;
                 break;
             }
             match node.kind {
@@ -243,7 +271,7 @@ impl<'a> Link<'a> {
                     if self.cells * (t1 - t0) > 2.0 {
                         let tm = 0.5 * (t0 + t1);
                         for (x, y) in [(t0, tm), (tm, t1)] {
-                            let lo = self.stretch_lo(x, y);
+                            let lo = bound(self.stretch_lo(x, y));
                             if useful(lo, best) {
                                 heap.push(Node { lo, kind: Kind::Stretch(x, y) });
                             }
@@ -258,8 +286,13 @@ impl<'a> Link<'a> {
                                     self.point(p, s, &mut best, &mut best_t);
                                 }
                             }
-                            let lo = self.piece_lo(p, p.s_lo, p.s_hi);
+                            let lo = bound(self.piece_lo(p, p.s_lo, p.s_hi));
                             if useful(lo, best) {
+                                if p.own.is_none() && !p.sliver {
+                                    // which side of a grid line the link is on, the floats can't say
+                                    exact.push((p.tp + p.s_lo, p.tp + p.s_hi));
+                                    continue;
+                                }
                                 heap.push(Node { lo, kind: Kind::Piece(i, p.s_lo, p.s_hi) });
                             }
                         }
@@ -274,7 +307,7 @@ impl<'a> Link<'a> {
                     }
                     for (x, y) in [(s0, sm), (sm, s1)] {
                         self.point(p, 0.5 * (x + y), &mut best, &mut best_t);
-                        let lo = self.piece_lo(p, x, y);
+                        let lo = bound(self.piece_lo(p, x, y));
                         if useful(lo, best) {
                             heap.push(Node { lo, kind: Kind::Piece(i, x, y) });
                         }
@@ -357,17 +390,17 @@ impl<'a> Link<'a> {
                 if !(ta < tb) {
                     continue;
                 }
-                // The patch includes its boundary, so a link lying exactly on a grid line
-                // can still use the owned valid patch for upper bounds.  The crossing
-                // interval above is widened for roundoff; these intervals are not, and
-                // are not clipped to that widened interval.
-                let (oa1, ob1) = span(self.fu, self.fdu, c0 as f64, 0.0);
-                let (oa2, ob2) = span(self.fv, self.fdv, r0 as f64, 0.0);
-                // With a constant coordinate exactly on a cell-centre line, use the
-                // patch on the floor side, matching the surface's ownership of a
-                // boundary point (the other side may even be no-data).
-                let owns_c = self.fdu != 0.0 || c0 == self.fu.floor() as i64;
-                let owns_r = self.fdv != 0.0 || r0 == self.fv.floor() as i64;
+                // Upper bounds come from points certainly inside the patch: the crossings above
+                // shrunk, instead of widened, by the rounding. A link exactly along a line of
+                // cell centres belongs to the patch on the floor side, as the surface does (the
+                // other side may have no data).
+                let own_span = |p, d, k: i64, line: Option<i64>| match line {
+                    Some(l) if l == k => (f64::NEG_INFINITY, f64::INFINITY),
+                    Some(_) => (1.0, 0.0),
+                    None => span(p, d, k as f64, -eps),
+                };
+                let (oa1, ob1) = own_span(self.fu, self.fdu, c0, self.line_u);
+                let (oa2, ob2) = own_span(self.fv, self.fdv, r0, self.line_v);
                 let (oa, ob) = (oa1.max(oa2).max(0.0), ob1.min(ob2).min(1.0));
                 let tp = ta;
                 let (d01, d10, e3) = (z01 - z00, z10 - z00, z00 - z01 - z10 + z11);
@@ -389,7 +422,8 @@ impl<'a> Link<'a> {
                     eg,
                     s_lo: 0.0,
                     s_hi: tb - tp,
-                    own: if owns_c && owns_r && oa < ob && ob > 0.0 && oa < 1.0 { Some((oa - tp, ob - tp)) } else { None },
+                    sliver: (tb - ta) * self.fdu.abs().max(self.fdv.abs()) <= 64.0 * eps,
+                    own: if oa < ob && ob > 0.0 && oa < 1.0 { Some((oa - tp, ob - tp)) } else { None },
                 });
             }
         }
@@ -487,8 +521,8 @@ impl<'a> Link<'a> {
     fn exact_scale(&self) -> f64 {
         let (a, b) = (end(self.grid, self.a, 0).expect("checked end"), end(self.grid, self.b, 0).expect("checked end"));
         let (du, dv) = (&b.u - &a.u, &b.v - &a.v);
-        let d2 = (&du * &du + &dv * &dv) * rat(self.grid.res()) * rat(self.grid.res());
-        1.0 / (self.lambda * d2.to_f64().unwrap_or(0.0).sqrt()).sqrt()
+        let d = du.to_f64().unwrap_or(0.0).hypot(dv.to_f64().unwrap_or(0.0)) * self.grid.res();
+        1.0 / (self.lambda.sqrt() * d.sqrt())
     }
 
     /// Exact minimum of phi over the pieces meeting the t-ranges: (lower bound, phi at a point
@@ -523,6 +557,7 @@ impl<'a> Link<'a> {
         ts.dedup();
         let (rows, cols) = (self.grid.rows as i64, self.grid.cols as i64);
         let at = |r: i64, c: i64| self.grid.z[(r.clamp(0, rows - 1) * cols + c.clamp(0, cols - 1)) as usize];
+        let tol_phi = 1e-10 / self.exact_scale();
         let (mut lo_all, mut hi_all, mut t_all) = (f64::INFINITY, f64::INFINITY, f64::NAN);
         for win in ts.windows(2) {
             let (ta, tb) = (&win[0], &win[1]);
@@ -569,9 +604,23 @@ impl<'a> Link<'a> {
             for (u, v) in sturm_roots(&n, ta, tb, &width) {
                 // the minimum in [u, v] is >= the smaller end value minus max|phi'| (v - u),
                 // |phi'| = |N| / w^1.5 <= sum |N coefficients| / wmin^1.5 (t in [0, 1])
-                let wmin = poly_eval(&wp, &u).min(poly_eval(&wp, &v)).to_f64().unwrap_or(0.0);
-                let lip = if wmin > 0.0 { nsum / (wmin * wmin.sqrt()) * 2.0 } else { f64::INFINITY };
-                let sl = lip * (&v - &u).to_f64().unwrap_or(f64::INFINITY);
+                let (mut u, mut v) = (u, v);
+                let slack_of = |u: &BigRational, v: &BigRational| {
+                    let wmin = poly_eval(&wp, u).min(poly_eval(&wp, v)).to_f64().unwrap_or(0.0);
+                    let lip = if wmin > 0.0 { nsum / (wmin * wmin.sqrt()) * 2.0 } else { f64::INFINITY };
+                    lip * (v - u).to_f64().unwrap_or(f64::INFINITY)
+                };
+                let mut sl = slack_of(&u, &v);
+                // a root near an end of the link needs a narrower bracket
+                for _ in 0..16 {
+                    if sl <= tol_phi {
+                        break;
+                    }
+                    let narrow = (&v - &u) / BigRational::from_integer(BigInt::from(2).pow(80));
+                    let Some(next) = sturm_roots(&n, &u, &v, &narrow).pop() else { break };
+                    (u, v) = next;
+                    sl = slack_of(&u, &v);
+                }
                 for t in [u, v] {
                     if t > zero && t < one {
                         cand.push(t);
@@ -649,6 +698,21 @@ fn poly_rem(p: &[BigRational], q: &[BigRational]) -> Vec<BigRational> {
     p
 }
 
+/// p / q, for q dividing p.
+fn poly_div(p: &[BigRational], q: &[BigRational]) -> Vec<BigRational> {
+    let mut p = p.to_vec();
+    let lead = q.last().expect("non-zero divisor").clone();
+    let mut out = vec![BigRational::zero(); p.len() + 1 - q.len()];
+    for k in (0..out.len()).rev() {
+        out[k] = &p[k + q.len() - 1] / &lead;
+        for (i, b) in q.iter().enumerate() {
+            let x = &out[k] * b;
+            p[k + i] -= x;
+        }
+    }
+    poly_trim(out)
+}
+
 /// Sign changes of a Sturm sequence at t (zeros skipped).
 fn sturm_changes(seq: &[Vec<BigRational>], t: &BigRational) -> usize {
     let mut last: Option<bool> = None;
@@ -676,15 +740,17 @@ fn sturm_roots(p: &[BigRational], lo: &BigRational, hi: &BigRational, width: &Bi
     let mut seq = vec![p.to_vec(), poly_deriv(p)];
     loop {
         let k = seq.len();
-        if seq[k - 1].is_empty() {
-            seq.pop();
-            break;
-        }
         let r = poly_rem(&seq[k - 2], &seq[k - 1]);
         if r.is_empty() {
             break;
         }
         seq.push(r.into_iter().map(|c| -c).collect());
+    }
+    // the last one is gcd(p, p'): dividing it out leaves p's roots, each once (at a multiple
+    // root the whole sequence would vanish, and the count there is meaningless)
+    if seq[seq.len() - 1].len() > 1 {
+        let g = seq.pop().expect("non-empty");
+        return sturm_roots(&poly_div(p, &g), lo, hi, width);
     }
     let two = BigRational::from_integer(BigInt::from(2));
     let mut out = Vec::new();

@@ -1,0 +1,97 @@
+"""Links found by the 2026-11-30 review: where rounding decides which patch a link is on, multiple
+roots, short links far from the origin, roots next to an end."""
+import math
+import time
+from fractions import Fraction as F
+
+import numpy as np
+import pytest
+import viewshed
+
+from conformance import fresnel_oracle as fo
+
+
+def check(z, gt, a, b, f=1e9, seconds=20):
+    for p, q in ((a, b), (b, a)):
+        t0 = time.time()
+        got = viewshed.fresnel_clearance(z, gt, p, q, f, curvature=False)
+        assert time.time() - t0 < seconds
+        want = fo.fresnel_clearance(z, gt, a, b, f)[2]
+        assert got == want or abs(got - want) <= 1e-9 + 1e-12 * abs(want), (a, b, got, want)
+
+
+def test_column_that_rounds_to_a_grid_line():
+    # x = (k + 0.5) res in floats, but below it exactly; no data on one side
+    res, hit = 0.1, None
+    for k in range(1, 40):
+        x = (k + 0.5) * res
+        for _ in range(3):
+            u = F(x) / F(res) - F(1, 2)
+            if u < k and float(u) == k:
+                hit = hit or (float(x), k)
+            x = np.nextafter(x, 0)
+    x, k = hit
+    z = np.zeros((12, k + 4))
+    z[4:8, k - 1] = np.nan
+    z[5:7, k:] = 5.0
+    gt = (0.0, res, 0.0, 12 * res, 0.0, -res)
+    check(z, gt, (x, gt[3] - 1.5 * res, 1.0), (x, gt[3] - 10.5 * res, 1.0))
+
+
+@pytest.mark.parametrize("kind", ["line", "diagonal", "slope2"])
+@pytest.mark.parametrize("seed", range(40))
+def test_inexact_grid_lines_and_vertices(kind, seed):
+    rng = np.random.default_rng(seed)
+    n, res = 12, float(rng.choice([0.1, 0.3, 1 / 3, 30.1]))
+    x0, y0 = float(rng.choice([0, 1000.3, 500000.7])), float(rng.choice([0, 4e6 + 0.1, 77.7]))
+    gt = (x0, res, 0.0, y0, 0.0, -res)
+    z = rng.integers(0, 5, (n, n)) * res
+    z[rng.random((n, n)) < 0.06] = np.nan
+    i, j, k = int(rng.integers(0, 6)), int(rng.integers(0, 6)), int(rng.integers(1, 6))
+    p, q = {"line": ((0, i), (n - 1, i)), "diagonal": ((i, j), (i + k, j + k)), "slope2": ((i % 2, j), (i % 2 + 2 * k, j + k))}[kind]
+    ends = [(float(x0 + (c + 0.5) * res), float(y0 - (r + 0.5) * res), 2 * res) for r, c in (p, q)]
+    try:
+        fo.fresnel_clearance(z, gt, *ends, 1e9)
+    except ValueError:
+        pytest.skip("an end on no-data")
+    check(z, gt, *ends)
+
+
+def test_multiple_roots():
+    z = np.array([[-1000.0, 0.0, 0.0], [-1000.0, 0.0, 256.0]])
+    gt = (0.0, 1.0, 0.0, 2.0, 0.0, -1.0)
+    for base in (0.0, 4000.0):
+        check(z + base, gt, (1.125, 1.25, 378.0), (2.125, 0.75, 25.0), 8e10)
+    z = np.array([[0.0, 0.0], [0.0, 512.0]])
+    for base in (0.0, 4000.0):
+        check(z + base, gt, (0.75, 1.25, 27.0), (1.25, 0.75, 25.0), 8e10)
+
+
+def test_oracle_counts_multiple_roots():
+    for ends in ((F(0), F(1)), (F(1, 2), F(1)), (F(0), F(1, 2))):
+        p = [F(-1, 8), F(3, 4), F(-3, 2), F(1)]                # (t - 1/2)^3
+        roots = fo._roots(p, *ends)
+        assert len(roots) == (ends[0] < F(1, 2)) and all(u <= F(1, 2) <= v for u, v in roots)
+
+
+@pytest.mark.parametrize("length", [0.01, 0.03, 0.3])
+def test_short_links_far_out(length):
+    gt = (0.0, 0.3, 0.0, 1.2, 0.0, -0.3)
+    x = 20000 * 0.3 + 0.07
+    check(np.zeros((4, 20004)), gt, (x, 0.61, 10.0), (x + length, 0.6, 10.0), 8e10)
+
+
+@pytest.mark.parametrize("ha,hb,d", [(1e-3, 1e3, 100), (1e-9, 1e3, 100), (1e-20, 1e3, 100), (1e-30, 1e4, 1), (1e-40, 1e6, 100)])
+def test_roots_next_to_an_end(ha, hb, d):
+    # over flat ground the worst ratio is 2 sqrt(ha hb / (lambda d))
+    got = viewshed.fresnel_clearance(np.zeros((4, 120)), (0.0, 1.0, 0.0, 4.0, 0.0, -1.0),
+                                     (1.5, 2.2, ha), (1.5 + d, 2.2, hb), 8e10, curvature=False)
+    want = 2 * math.sqrt(ha * hb / (299792458 / 8e10 * d))
+    assert abs(got - want) <= 1e-9 + 1e-12 * want, (got, want)
+
+
+def test_huge_wall():
+    z = np.zeros((4, 12))
+    z[:, 6] = 1e307
+    got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
+    assert got < -1e306

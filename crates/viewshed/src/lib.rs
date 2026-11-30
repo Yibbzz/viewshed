@@ -107,6 +107,8 @@ pub enum Error {
     InvalidAzimuthCount,
     /// A minimum distance that isn't a finite number >= 0.
     InvalidMinDistance,
+    /// A maximum distance that is NaN.
+    InvalidMaxDistance,
     /// An azimuth limit that isn't finite.
     InvalidAzimuthRange,
     /// Elevation limits that aren't -90 <= low <= high <= 90.
@@ -144,6 +146,7 @@ impl fmt::Display for Error {
             Error::InvalidStride => write!(f, "stride must be at least 1"),
             Error::InvalidAzimuthCount => write!(f, "the number of directions must be at least 1"),
             Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
+            Error::InvalidMaxDistance => write!(f, "max_distance must not be NaN"),
             Error::InvalidAzimuthRange => write!(f, "azimuth limits must be finite"),
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
             Error::LimitsNotSupported => write!(f, "min_distance, azimuth and elevation limits are not supported for reverse viewsheds"),

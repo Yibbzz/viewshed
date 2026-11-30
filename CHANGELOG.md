@@ -13,6 +13,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - **Cropped results.** `viewshed(..., crop=True)` returns `(visible, window)`: the part of the result around every cell within `max_distance`, and its row and column slices.
 
 ### Fixed
+- `viewshed` on the rviewshed model saw only the observer's cell for a `max_distance` of about 1e18 cells or more, infinity included.
 - `horizon_map`: heights that cancel in a saddle patch (around 10,000 cell sizes and more) could push the exact fallback past its tolerance.
 - Documentation: for horizons and shadows the surface continues one cell beyond the outer cell centres, not half a cell.
 

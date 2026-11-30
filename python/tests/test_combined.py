@@ -5,6 +5,13 @@ import viewshed
 
 
 @pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
+def test_huge_distance_is_no_limit(surface):
+    dem, gt = np.zeros((9, 9)), (0.0, 1.0, 0.0, 9.0, 0.0, -1.0)
+    for d in (9.3e18, 1e300, float("inf")):
+        assert viewshed.viewshed(dem, gt, (4.5, 4.5), max_distance=d, surface=surface).all()
+
+
+@pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
 def test_crop_with_limits(surface):
     dem = np.random.default_rng(2).normal(0, 1, (30, 41))
     gt = (500.0, 10.0, 0.0, 900.0, 0.0, -10.0)

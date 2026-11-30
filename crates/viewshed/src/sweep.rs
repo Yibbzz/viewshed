@@ -348,7 +348,7 @@ pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Re
     let res = grid.res();
 
     // Only the window within max_distance is visited.
-    let reach = opts.max_distance.map(|m| (m / res).floor() as i64 + 1);
+    let reach = opts.max_distance.map(|m| (m / res).floor().min((rows + cols) as f64) as i64 + 1); // (a huge one would overflow)
     let (r0, r1) = reach.map_or((0, rows - 1), |k| ((rv - k).max(0), (rv + k).min(rows - 1)));
     let (c0, c1) = reach.map_or((0, cols - 1), |k| ((cv - k).max(0), (cv + k).min(cols - 1)));
 
