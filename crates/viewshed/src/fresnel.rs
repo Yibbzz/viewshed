@@ -828,4 +828,101 @@ mod tests {
         assert_eq!(fresnel_clearance(&grid, &[(p(1.5, 1.5, 1.0), p(1.5, 1.5, 2.0))], 1e9, &o), Err(Error::CoincidentPoints { pair: 0 }));
         assert_eq!(fresnel_clearance(&grid, &[(p(1.5, 1.5, -1.0), p(5.5, 5.5, 1.0))], 1e9, &o), Err(Error::InvalidPointHeight { pair: 0 }));
     }
+
+    /// piece_lo against the exact gap: never above phi at any point of the piece. A wrong bound
+    /// there hardly ever changes a link's answer (the search refines past it), so it is checked
+    /// on its own, on steep ground far from the origin, where the floats' errors are largest.
+    #[test]
+    fn piece_lower_bound_is_below_the_exact_phi() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (rows, cols) = (40usize, 40usize);
+        let one = BigRational::from_integer(BigInt::from(1));
+        let (mut checked, mut above) = (0, 0);
+        for case in 0..180 {
+            let rough = [1.0, 1e3, 1e6][case % 3];
+            // steep everywhere; only at the ends, which are by the foot of a slope so that their
+            // heights are small and the heights' error isn't; or only between the ends
+            let steep = case / 9 % 3;
+            let z: Vec<f64> = (0..rows * cols)
+                .map(|i| {
+                    let c = i % cols;
+                    let mid = (6..34).contains(&c);
+                    match steep {
+                        1 if !mid => rough * (c as f64 - if c < 6 { 3.0 } else { 36.0 }) * 10.0,
+                        0 => rough * rnd(),
+                        2 if mid => rough * rnd(),
+                        _ => 0.1 * rnd(),
+                    }
+                })
+                .collect();
+            let off = [0.0, 1e6, 1e9][case / 3 % 3];
+            let transform = [off + 0.1, 0.7, 0.0, off + 30.3, 0.0, -0.7];
+            let grid = Grid::new(&z, rows, cols, transform).unwrap();
+            let pyr = MaxPyramid::new(&grid);
+            let mut end_at = |c: f64, f: f64| Point { x: transform[0] + 0.7 * (c + f * rnd()), y: transform[3] - 0.7 * (2.0 + 36.0 * rnd()), height: 1.0 + rnd() };
+            let (a, b) = match steep {
+                0 => (end_at(8.0, 3.0), end_at(22.0, 3.0)),
+                1 => (end_at(3.5, 1e-3), end_at(36.5, 1e-3)),
+                _ => (end_at(2.0, 3.0), end_at(35.0, 3.0)),
+            };
+            let (fa, fb) = (end_f(&grid, &a, 0).unwrap(), end_f(&grid, &b, 0).unwrap());
+            let drop = [0.0, 6.8e-8, 1e-3][case % 5 % 3];
+            let link = Link::new(&grid, &pyr, (&a, fa), (&b, fb), drop, 0.1);
+            let (ea, eb) = (end(&grid, &a, 0).unwrap(), end(&grid, &b, 0).unwrap());
+            let (du, dv, dz) = (&eb.u - &ea.u, &eb.v - &ea.v, &eb.z - &ea.z);
+            let res = rat(grid.res());
+            let bend = rat(drop) * (&du * &du + &dv * &dv) * &res * &res;
+            let n = link.cells.ceil().max(1.0);
+            for i in 0..n as usize {
+                for p in link.patches(i as f64 / n, (i + 1) as f64 / n) {
+                    let Some((oa, ob)) = p.own else { continue };
+                    let (oa, ob) = (oa.max(p.s_lo), ob.min(p.s_hi));
+                    if !(oa < ob) {
+                        continue;
+                    }
+                    for frac in [1.0, 0.1, 1e-4, 1e-8] {
+                        let s0 = oa + (ob - oa) * (1.0 - frac) * rnd();
+                        let s1 = (s0 + (ob - oa) * frac).min(ob);
+                        if !(s0 < s1) {
+                            continue;
+                        }
+                        let lo = link.piece_lo(&p, s0, s1);
+                        assert!(!lo.is_nan());
+                        if lo == f64::NEG_INFINITY {
+                            continue;
+                        }
+                        for s in [s0, s0 + 0.5 * (s1 - s0), s1] {
+                            let t = rat(p.tp) + rat(s);
+                            let wt = &t * (&one - &t);
+                            if !wt.is_positive() {
+                                continue;
+                            }
+                            let ground = crate::bilinear::ground_exact(&grid, &(&ea.u + &t * &du), &(&ea.v + &t * &dv)).unwrap();
+                            let gap = &ea.z + &t * &dz - ground - &bend * &wt;
+                            // lo <= gap / sqrt(w), without the root
+                            assert!(lo.is_finite());
+                            let l = rat(lo);
+                            let (l2w, g2) = (&l * &l * &wt, &gap * &gap);
+                            let ok = match (l.is_negative(), gap.is_negative()) {
+                                (true, false) => true,
+                                (false, true) => false,
+                                (false, false) => l2w <= g2,
+                                (true, true) => l2w >= g2,
+                            };
+                            checked += 1;
+                            above += usize::from(!ok);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked}");
+        assert_eq!(above, 0, "of {checked}");
+    }
 }
