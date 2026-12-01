@@ -4,7 +4,7 @@
 //! bilinear surface (certified within 1e-9 res in the tangent), along each cell's own ray. What
 //! remains approximate is the azimuth sampling: `azimuths` directions evenly spaced clockwise from
 //! grid north (0°, 360°/K, ...). With K = 32 the mean azimuth-sampling error of the sky view factor
-//! is about 5e-4 on rough mountains and 4e-5 on plains (research note svf-2026-11-24.md).
+//! is about 5e-4 on rough mountains and 4e-5 on plains.
 
 use rayon::prelude::*;
 
