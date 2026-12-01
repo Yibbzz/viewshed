@@ -8,9 +8,10 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 
 0.5.0 (adds sky view factor and openness, Fresnel clearance, field-of-view limits, progress and cancelling, raster files and cropped results, and fixes rare wrong results). See the [repository](https://github.com/Yibbzz/viewshed) for the plan and the conformance suite that checks every result.
 
-- **Exact, and checked.** The default surface model is GRASS `r.viewshed`'s, and results match GRASS 8.4 on every cell, with and without earth curvature and refraction. Two independent checkers back this up: an exact bilinear line-of-sight oracle (closed form, float decisions certified by rigorous rounding-error bounds, ties in rational arithmetic), and an r.viewshed-model oracle written from the method's description. The `"bilinear"` surface is exact line of sight on the bilinear surface and matches that oracle on every cell (see [Bilinear surface](#bilinear-surface)). Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
-- **Fast.** A radial sweep in Rust on all cores: a 1,000-cell radius (4 million cells) takes about 1 s and 100 MB on a 4-core laptop, against 8–9 s for `r.viewshed`.
-- **Wind-farm ZTV.** Counts how many turbine tips every cell can see, either by the definition (every cell an observer) or by the usual reciprocal shortcut (one viewshed per tip, about 5× faster and within a few hundredths of a percent of the definition). On an 8 km square at 10 m with 8 turbines, the definition takes about 7 s on a 4-core laptop.
+- **Exact, and checked.** Everything a `Terrain` answers is exact on the bilinear surface (heights at cell centres, bilinear between them) and is checked against independent oracles in rational arithmetic (see [Bilinear surface](#bilinear-surface)); float decisions are certified by rigorous rounding-error bounds, ties settled exactly. `rviewshed` is the model GRASS `r.viewshed` uses, and matches GRASS 8.4 on every cell, with and without earth curvature and refraction; an oracle written from the method's description backs that up. Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
+- **Fast.** Rust on all cores: an exact viewshed over 2,001 × 2,001 cells takes 0.2–1.0 s on a 4-core desktop (table below). `rviewshed`, a radial sweep, takes about 1 s and 100 MB for a 1,000-cell radius on a 4-core laptop, against 8–9 s for `r.viewshed`. `Terrain.viewshed` also has an approximate fast mode.
+- **Wind-farm ZTV.** Counts how many turbine tips every cell can see, exactly, at the cost of one viewshed per tip.
+- **Hiding height**: per cell, how tall a target can be and stay hidden from every watcher.
 - **Many observers**: cumulative viewsheds and a visibility index, exact (see [Many observers](#many-observers)).
 - **Point-to-point line of sight**, exact, for many pairs at once (radio links; see [Line of sight between points](#line-of-sight-between-points)).
 - **Reverse viewshed**: from which cells a target (a mast, a roof) can be seen, exact for every cell (see [Reverse viewshed](#reverse-viewshed)).
@@ -27,26 +28,28 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 ## Rust
 
 ```rust
-use viewshed::{reverse_viewshed, shadow, viewshed, ztv, Grid, Options, ShadowOptions, Sun, ZtvOptions, ZtvTarget};
+use viewshed::{rviewshed, Grid, Mode, Observer, Options, Sun, Terrain};
 
 let z = vec![0.0; 41 * 41];
-let grid = Grid::new(&z, 41, 41, [0.0, 1.0, 0.0, 41.0, 0.0, -1.0]).unwrap();
-let seen = viewshed(&grid, 20.5, 20.5, &Options::default()).unwrap();          // Vec<bool>
-let tips = [ZtvTarget { x: 10.5, y: 30.5, height: 150.0 }];
-let counts = ztv(&grid, &tips, &ZtvOptions::default()).unwrap();                // Vec<u32>
-let mast = Options { target_height: 30.0, ..Options::default() };
-let seen_from = reverse_viewshed(&grid, 20.5, 35.5, &mast).unwrap();          // Vec<bool>
+let gt = [0.0, 1.0, 0.0, 41.0, 0.0, -1.0];
+let terrain = Terrain::new(&z, 41, 41, gt).unwrap();                             // f64 or f32 heights
+let seen = terrain.viewshed(Observer::at(20.5, 20.5)).target_height(1.0).run().unwrap();   // Vec<bool>
+let tips = [Observer::at(10.5, 30.5).height(150.0)];
+let counts = terrain.ztv(&tips, 2.0, None, Mode::Exact, &|_, _| true).unwrap();   // Vec<u32>
+let mast = Observer::at(20.5, 35.5).height(30.0);
+let seen_from = terrain.reverse_viewshed(mast, 1.6, None, Mode::Exact).unwrap();  // Vec<bool>
+let tall = terrain.hiding_height(&[Observer::at(20.5, 20.5)], None, Mode::Exact).unwrap();   // Vec<f64>
 let sun = Sun { azimuth_deg: 135.0, elevation_deg: 30.0 };
-let lit = shadow(&grid, sun, &ShadowOptions::default()).unwrap();               // Vec<bool>
+let lit = terrain.shadow(sun, 0.0, Mode::Exact).unwrap();                         // Vec<bool>
+
+// the model GRASS r.viewshed uses, cell for cell
+let grid = Grid::new(&z, 41, 41, gt).unwrap();
+let grass = rviewshed(&grid, 20.5, 20.5, &Options::default()).unwrap();           // Vec<bool>
 ```
-
-## Surface model
-
-The default is the model GRASS `r.viewshed` uses, so its results can be checked against GRASS. The observer stands at the centre of its cell. Every cell closer than the target is reduced to three height samples: its centre, and the two corners that bound it as seen from the observer, with each corner averaged from the four cells meeting there. A target (its cell centre plus `target_height`) is hidden when a closer cell's gradient, interpolated by angle at the target's direction, is steeper. With curvature on, every point is lowered by d²/(2R)·(1 − refraction) at horizontal distance d. No-data (NaN) never blocks and is never visible.
 
 ## Bilinear surface
 
-`Surface::Bilinear` (Python: `surface="bilinear"`) treats the DEM as heights at cell centres joined by bilinear interpolation, puts the observer at its exact point (not snapped to a cell centre) and decides line of sight to every cell exactly on that surface. Each decision is made in floating point only when rigorous rounding-error bounds prove it; the rare undecided sightlines are settled in rational arithmetic. So the output is identical, cell for cell, to the exact oracle in [`conformance/`](https://github.com/Yibbzz/viewshed/tree/main/conformance). No-data (NaN) never blocks and is never visible; a patch (the square between four cell centres) with a no-data corner has no surface. A sightline is blocked only where it passes strictly below the surface along a stretch of positive length, so touching a single grid vertex between two patches without surface (possible only on exact lattice directions at the edge of no-data areas) doesn't block it.
+`Terrain` treats the DEM as heights at cell centres joined by bilinear interpolation, puts the observer at its exact point (not snapped to a cell centre) and decides line of sight to every cell exactly on that surface. Each decision is made in floating point only when rigorous rounding-error bounds prove it; the rare undecided sightlines are settled in rational arithmetic. So the output is identical, cell for cell, to the exact oracle in [`conformance/`](https://github.com/Yibbzz/viewshed/tree/main/conformance). No-data (NaN) never blocks and is never visible; a patch (the square between four cell centres) with a no-data corner has no surface. A sightline is blocked only where it passes strictly below the surface along a stretch of positive length, so touching a single grid vertex between two patches without surface (possible only on exact lattice directions at the edge of no-data areas) doesn't block it.
 
 Large rasters (32,768 cells or more) are computed outward from the observer in rings, split into 64 angular sectors that run in parallel. Each sector keeps an analytic horizon of the terrain inserted so far. A cell certainly below that horizon is hidden without a sightline walk, whole 4×4 blocks of such cells are skipped together, and a cell certainly above it only has its last few cells walked. Small rasters walk each sightline with a max-height pyramid.
 
@@ -65,46 +68,46 @@ Speed on 2,001 × 2,001 windows of real terrain (wall time, best of three, 4 cor
 
 The exact bilinear result is faster than this library's approximate r.viewshed-model sweep (same runs) on the Alps and Iowa windows, about level on the Wellington centre, and 1.3–1.8× slower where much of the terrain is visible (Kansas, the Wellington high point).
 
+## The r.viewshed model
+
+`rviewshed` is the model GRASS `r.viewshed` uses, so its results can be checked against GRASS. The observer stands at the centre of its cell. Every cell closer than the target is reduced to three height samples: its centre, and the two corners that bound it as seen from the observer, with each corner averaged from the four cells meeting there. A target (its cell centre plus `target_height`) is hidden when a closer cell's gradient, interpolated by angle at the target's direction, is steeper. With curvature on, every point is lowered by d²/(2R)·(1 − refraction) at horizontal distance d. No-data (NaN) never blocks and is never visible.
+
 ## Many observers
 
 `cumulative` counts, for every cell, how many of a list of observers can see it (points along a walking route, a set of viewpoints, masts of different heights); `visibility_index` puts an observer on every n-th cell and gives each cell the fraction of them that can see it, a map of how exposed each place is.
 
 ```rust
-use viewshed::{cumulative, visibility_index, Options, Point};
-let route = [Point { x: 10.5, y: 30.5, height: 1.6 }, Point { x: 20.5, y: 20.5, height: 10.0 }];
-let counts = cumulative(&grid, &route, &Options::default()).unwrap();                        // Vec<u32>
-let opts = Options { max_distance: Some(3000.0), ..Options::default() };
-let (vi, n_observers) = visibility_index(&grid, 20, &opts).unwrap();                         // Vec<f64>
+use viewshed::Range;
+let route = [Observer::at(10.5, 30.5), Observer::at(20.5, 20.5).height(10.0)];
+let counts = terrain.cumulative(&route, Range::default(), Mode::Exact, &|_, _| true).unwrap();   // Vec<u32>
+let near = Range { max_distance: Some(3000.0), ..Range::default() };
+let (vi, n_observers) = terrain.visibility_index(20, 1.6, near, Mode::Exact, &|_, _| true).unwrap();   // Vec<f64>
 ```
 
-Both are exactly the sum of one viewshed per observer, on either surface model, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (Iowa and Kansas, 4 cores of an i5-8500T), 100 observers take about 2.3–2.6 s with the default surface and 2.7–5.8 s with `"bilinear"`. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
+Both are exactly the sum of one viewshed per observer, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (Iowa and Kansas, 4 cores of an i5-8500T), 100 observers take about 2.7–5.8 s. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
 
 With a `max_distance` each observer only costs the window within it, in time and in memory: the counts are one array shared by all threads, and at most one viewshed per thread is in flight, so the number of observers and the size of the raster don't multiply the memory. The result is identical to summing whole-raster viewsheds, and doesn't depend on the number of cores.
 
-`cumulative_with_progress` and `visibility_index_with_progress` take a callback `&(dyn Fn(usize, usize) -> bool + Sync)`, called with (done, total) as observers finish; returning `false` stops the run with `Error::Cancelled`.
+`cumulative`, `visibility_index` and `ztv` take a callback `&(dyn Fn(usize, usize) -> bool + Sync)`, called with (done, total) as observers finish; returning `false` stops the run with `Error::Cancelled`.
 
 ## Line of sight between points
 
-`intervisible` decides exactly whether pairs of points can see each other: radio masts, sensors, any two points anywhere in the raster, each at a height above the ground.
+`Terrain::lines_of_sight` decides exactly whether pairs of points can see each other: radio masts, sensors, any two points anywhere in the raster, each at a height above the ground.
 
 ```rust
-use viewshed::{intervisible, LosOptions, Point};
-let mast = Point { x: 20.5, y: 20.5, height: 30.0 };
-let site = Point { x: 5.5, y: 30.5, height: 2.0 };
-let ok = intervisible(&grid, &[(mast, site)], &LosOptions::default()).unwrap();   // Vec<bool>
+let (mast, site) = (Observer::at(20.5, 20.5).height(30.0), Observer::at(5.5, 30.5).height(2.0));
+let ok = terrain.lines_of_sight(&[(mast, site)], Mode::Exact).unwrap();   // Vec<bool>
 ```
 
-The model is the bilinear surface (as `surface="bilinear"`): two points see each other when the segment between them is nowhere strictly below the surface along a stretch of positive length, with earth curvature and refraction as for viewsheds. The answer doesn't depend on which point is first, and for targets on cell centres it equals the bilinear viewshed. Most of each sightline is cleared by a bound (a bilinear patch never rises above its highest corner); stretches close to the ground are decided per patch in floating point with rigorous error margins, and the rare ones within the margin in exact rational arithmetic. On a 2,001 × 2,001 raster at 10 m, 20,000 links of up to 6 km take about 1 s on a 4-core laptop (about 50 µs per link).
+The model is the bilinear surface: two points see each other when the segment between them is nowhere strictly below the surface along a stretch of positive length, with earth curvature and refraction as for viewsheds. The answer doesn't depend on which point is first, and for targets on cell centres it equals the bilinear viewshed. Most of each sightline is cleared by a bound (a bilinear patch never rises above its highest corner); stretches close to the ground are decided per patch in floating point with rigorous error margins, and the rare ones within the margin in exact rational arithmetic. On a 2,001 × 2,001 raster at 10 m, 20,000 links of up to 6 km take about 1 s on a 4-core laptop (about 50 µs per link).
 
 ## Fresnel clearance
 
 `fresnel_clearance` gives the worst clearance of a radio link through the first Fresnel zone.
 
 ```rust
-use viewshed::{fresnel_clearance, LosOptions, Point};
-let a = Point { x: 100.0, y: 200.0, height: 10.0 };
-let b = Point { x: 300.0, y: 200.0, height: 10.0 };
-let c = fresnel_clearance(&grid, &[(a, b)], 2.4e9, &LosOptions::default()).unwrap()[0];
+let (a, b) = (Observer::at(5.5, 30.5).height(10.0), Observer::at(35.5, 10.5).height(10.0));
+let c = terrain.fresnel_clearance(&[(a, b)], 2.4e9, Mode::Exact).unwrap()[0];
 println!("ratio={} t={}", c.ratio, c.t);
 ```
 
@@ -119,20 +122,18 @@ Cells may differ from square by a relative 1e-9 and are then treated as square, 
 `reverse_viewshed` turns the question round: from which cells can a target at (x, y), `opts.target_height` above the ground, be seen by an observer `opts.observer_height` above each cell?
 
 ```rust
-use viewshed::{reverse_viewshed, Options, Surface};
-let opts = Options { target_height: 30.0, observer_height: 1.6, surface: Surface::Bilinear, ..Options::default() };
-let seen_from = reverse_viewshed(&grid, x, y, &opts).unwrap();                  // Vec<bool>
+let target = Observer::at(20.5, 35.5).height(30.0);
+let seen_from = terrain.reverse_viewshed(target, 1.6, None, Mode::Exact).unwrap();   // Vec<bool>
 ```
 
-A cell is `true` when a viewshed from that cell would show the target, for every cell. On the bilinear surface that costs one exact viewshed: the sightline is the same segment both ways, the blocking rule (strictly below the surface along a stretch of positive length) doesn't depend on direction, and the curvature drop below the chord at a point is the same seen from either end, so it is the viewshed from the target with the two heights swapped (checked against the exact oracle run forwards from every cell). The target stays at its exact point; observers stand at cell centres. The `Surface::RViewshed` model isn't symmetric (only cells nearer the observer block), so there every cell looks at the target's cell centre in turn, as `ztv` does with `ZtvMethod::Forward`: exact for the model but slower (2,001 × 2,001, 4 cores: 6.7 s, against 2.3 s for the bilinear reverse viewshed and 1.4 s for an ordinary r.viewshed-model viewshed). Taking the viewshed from the target instead differed on 0.2–1.1% of cells in our tests (41 × 41 rough rasters).
+A cell is `true` when a viewshed from that cell would show the target, for every cell. That costs one exact viewshed: the sightline is the same segment both ways, the blocking rule (strictly below the surface along a stretch of positive length) doesn't depend on direction, and the curvature drop below the chord at a point is the same seen from either end, so it is the viewshed from the target with the two heights swapped (checked against the exact oracle run forwards from every cell). The target stays at its exact point; observers stand at cell centres. It takes about 2.3 s on 2,001 × 2,001 cells (4 cores).
 
 ## Shadow maps
 
 `shadow` marks every cell lit or in shadow for a sun at a given azimuth (degrees clockwise from north) and elevation (degrees above the horizon), exactly, on the same bilinear surface as the exact viewshed.
 
 ```rust
-use viewshed::{shadow, ShadowOptions, Sun};
-let lit = shadow(&grid, Sun { azimuth_deg: 135.0, elevation_deg: 30.0 }, &ShadowOptions::default()).unwrap(); // Vec<bool>
+let lit = terrain.shadow(Sun { azimuth_deg: 135.0, elevation_deg: 30.0 }, 0.0, Mode::Exact).unwrap();   // Vec<bool>
 ```
 
 A cell is in shadow when its ray towards the sun passes strictly below the surface along a stretch of positive length; rays that leave the raster are lit, and no-data cells are `False` and never cast shadow. The result is exact for the sun's direction vector as computed from the two angles in floating point (cardinal azimuths are exact): at 45°, for example, the ray rises by `tan(45°)` = 0.9999999999999999 per unit, not 1, which can move a shadow's edge by a cell on terrain built to tie. Most cells are certified lit by a running maximum along strips in the sun's direction; the rest are decided on their own ray with rigorous rounding-error bounds, and true ties in exact rational arithmetic. Earth curvature and refraction work as for viewsheds (refraction above 1 is rejected).
@@ -141,26 +142,25 @@ An exact shadow map takes about 0.5 s for 4 million cells (2,001 × 2,001 window
 
 ## Horizon maps
 
-`horizon_map` gives, for every cell, the elevation angle (degrees) of the highest terrain ahead in one direction: the input for sky view factor, terrain openness or a quick look at where the sun clears the skyline.
+`horizon` gives, for every cell, the elevation angle (degrees) of the highest terrain ahead in one direction: the input for sky view factor, terrain openness or a quick look at where the sun clears the skyline.
 
 ```rust
-use viewshed::{horizon_map, HorizonOptions};
-let h = horizon_map(&grid, 135.0, &HorizonOptions::default()).unwrap();          // Vec<f64>, degrees
+let h = terrain.horizon(135.0, 0.0, None, Mode::Exact).unwrap();          // Vec<f64>, degrees
 ```
 
 Same surface as `shadow`: heights at cell centres, bilinear between them, and the surface continues one cell beyond the outer cell centres, at the edge heights. Each value is the highest elevation angle of any point ahead on a stretch of positive length (no-data never counts), with earth curvature and refraction as for viewsheds. Cells with only no-data ahead get −90, no-data cells NaN. Negative horizons stay negative: GRASS `r.horizon` clamps at 0 (`np.maximum(h, 0)` to compare). A cell is shadowed by a sun at that azimuth exactly when the sun is below its horizon, so horizon maps and `shadow` agree. A horizon or shadow follows the floating-point direction of its azimuth, which is exact at multiples of 90°; at others (45° included) the rounding can make a ray touch a neighbouring patch that the ideal direction only meets at a corner.
 
-Exact to within 10⁻⁹ in the tangent of the angle (certified for every cell), up to the final arctangent. Strips along the direction hold a tree of upper convex hulls of patch corners (with each strip's sideways tilt taken out), so most of the terrain ahead is ruled out without being looked at; the rest is evaluated in closed form with rigorous error bounds, and the rare cells that can't be bounded tightly enough are settled with their stretches decided in exact rational arithmetic. Speed depends on the terrain: one direction over 1,001 × 1,001 cells takes about 1.5 s on mountains (Alps, 30 m) and rolling farmland (Iowa, 10 m), 3–5 s on flat plains (Kansas, 10 m) and under 1 s on a smooth tilted plane (4 cores). The slowest case we know of is artificial: a tilted plane with centimetre noise, about 13 s, where many distant patches come within a hair of the horizon and can't be ruled out early. GRASS `r.horizon` agrees in grid-aligned directions, but in directions off the grid axes on rough terrain it is more than 0.5° off on 9–30% of cells (it samples along the ray), with 0.5–3.7% of cells flipping between lit and shadowed. It is also slower in wall time (3.5–8.8 s single-threaded against 0.8–2.0 s on 4 cores, 1,001 × 1,001, one direction), and about as fast per core. To compare, put the raster on its zone's central meridian or rotate the azimuth: `r.horizon` turns its directions to true north by the projection's grid convergence, while `horizon_map` uses grid north.
+Exact to within 10⁻⁹ in the tangent of the angle (certified for every cell), up to the final arctangent. Strips along the direction hold a tree of upper convex hulls of patch corners (with each strip's sideways tilt taken out), so most of the terrain ahead is ruled out without being looked at; the rest is evaluated in closed form with rigorous error bounds, and the rare cells that can't be bounded tightly enough are settled with their stretches decided in exact rational arithmetic. Speed depends on the terrain: one direction over 1,001 × 1,001 cells takes about 1.5 s on mountains (Alps, 30 m) and rolling farmland (Iowa, 10 m), 3–5 s on flat plains (Kansas, 10 m) and under 1 s on a smooth tilted plane (4 cores). The slowest case we know of is artificial: a tilted plane with centimetre noise, about 13 s, where many distant patches come within a hair of the horizon and can't be ruled out early. GRASS `r.horizon` agrees in grid-aligned directions, but in directions off the grid axes on rough terrain it is more than 0.5° off on 9–30% of cells (it samples along the ray), with 0.5–3.7% of cells flipping between lit and shadowed. It is also slower in wall time (3.5–8.8 s single-threaded against 0.8–2.0 s on 4 cores, 1,001 × 1,001, one direction), and about as fast per core. To compare, put the raster on its zone's central meridian or rotate the azimuth: `r.horizon` turns its directions to true north by the projection's grid convergence, while `horizon` uses grid north.
 
 ## Sky view factor and openness
 
 `sky_view_factor` and `openness` aggregate exact horizon maps over several directions. The horizons are exact on the bilinear surface; only the number of azimuths is a sampling approximation.
 
 ```rust
-use viewshed::{openness, sky_view_factor, Openness, OpennessOptions, SkyOptions, SkyViewFactor};
-let svf = sky_view_factor(&grid, SkyViewFactor::VisibleSky, &SkyOptions::default()).unwrap();
-let iso = sky_view_factor(&grid, SkyViewFactor::Isotropic, &SkyOptions::default()).unwrap();
-let open = openness(&grid, Openness::Positive, &OpennessOptions::default()).unwrap();
+use viewshed::{Openness, SkyViewFactor};
+let svf = terrain.sky_view_factor(SkyViewFactor::VisibleSky, 32, 0.0, None, Mode::Exact).unwrap();
+let iso = terrain.sky_view_factor(SkyViewFactor::Isotropic, 32, 0.0, None, Mode::Exact).unwrap();
+let open = terrain.openness(Openness::Positive, 32, None, Mode::Exact).unwrap();
 ```
 
 The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over the horizon elevations `H`. The isotropic factor is the diffuse sky view factor of Dozier & Frew (1990) for the local sloped surface, counting only sky above the horizontal and the slope's own plane: an open slope S gives `(1 + cos S) / 2`. Positive openness is the mean of `90° - H` (Yokoyama et al. 2002); negative openness measures the terrain below the surface. The directions are evenly spaced clockwise from grid north, 32 by default. `max_distance` limits the terrain that counts.
@@ -169,12 +169,13 @@ At 32 directions, the azimuth-sampling error is about 5e-4 on rough mountains an
 
 ## Sun hours
 
-`sun_hours_between` adds up exact shadow maps over a time range: hours of direct sun per cell (`f64`, NaN on no-data). `sun_position` gives the sun's azimuth and elevation at a place and time; `sun_samples` and `sun_hours` take the sampling, or any weighted set of sun positions, into your own hands.
+`sun_hours` adds up exact shadow maps over a time range: hours of direct sun per cell (`f64`, NaN on no-data). `sun_position` gives the sun's azimuth and elevation at a place and time; `sun_samples` and `sun_hours` take the sampling, or any weighted set of sun positions, into your own hands.
 
 ```rust
-use viewshed::{sun_hours_between, sun_position, ShadowOptions};
+use viewshed::{sun_position, sun_samples};
 // 2026-06-21 00:00 to 2026-06-22 00:00 UTC (seconds since 1970), 15-minute steps, at 51.5 N 0.13 W
-let hours = sun_hours_between(&grid, 51.5, -0.13, 1_782_000_000.0, 1_782_086_400.0, 900.0, 0.0, &ShadowOptions::default()).unwrap();
+let suns = sun_samples(51.5, -0.13, 1_782_000_000.0, 1_782_086_400.0, 900.0, 0.0).unwrap();
+let hours = terrain.sun_hours(&suns, 0.0, Mode::Exact).unwrap();
 let sun = sun_position(51.5, -0.13, 1_782_043_200.0).unwrap();                  // azimuth_deg, elevation_deg, ...
 ```
 

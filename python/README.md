@@ -8,9 +8,10 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 
 0.5.0 (adds sky view factor and openness, Fresnel clearance, field-of-view limits, progress and cancelling, raster files and cropped results, and fixes rare wrong results). See the [repository](https://github.com/Yibbzz/viewshed) for the plan and the conformance suite that checks every result.
 
-- **Exact, and checked.** The default surface model is GRASS `r.viewshed`'s, and results match GRASS 8.4 on every cell, with and without earth curvature and refraction. Two independent checkers back this up: an exact bilinear line-of-sight oracle (closed form, float decisions certified by rigorous rounding-error bounds, ties in rational arithmetic), and an r.viewshed-model oracle written from the method's description. The `"bilinear"` surface is exact line of sight on the bilinear surface and matches that oracle on every cell (see [Bilinear surface](#bilinear-surface)). Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
-- **Fast.** A radial sweep in Rust on all cores: a 1,000-cell radius (4 million cells) takes about 1 s and 100 MB on a 4-core laptop, against 8–9 s for `r.viewshed`.
-- **Wind-farm ZTV.** Counts how many turbine tips every cell can see, either by the definition (every cell an observer) or by the usual reciprocal shortcut (one viewshed per tip, about 5× faster and within a few hundredths of a percent of the definition). On an 8 km square at 10 m with 8 turbines, the definition takes about 7 s on a 4-core laptop.
+- **Exact, and checked.** Everything a `Terrain` answers is exact on the bilinear surface (heights at cell centres, bilinear between them) and is checked against independent oracles in rational arithmetic (see [Bilinear surface](#bilinear-surface)); float decisions are certified by rigorous rounding-error bounds, ties settled exactly. `rviewshed` is the model GRASS `r.viewshed` uses, and matches GRASS 8.4 on every cell, with and without earth curvature and refraction; an oracle written from the method's description backs that up. Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
+- **Fast.** Rust on all cores: an exact viewshed over 2,001 × 2,001 cells takes 0.2–1.0 s on a 4-core desktop (table below). `rviewshed`, a radial sweep, takes about 1 s and 100 MB for a 1,000-cell radius on a 4-core laptop, against 8–9 s for `r.viewshed`. `Terrain.viewshed` also has an approximate fast mode.
+- **Wind-farm ZTV.** Counts how many turbine tips every cell can see, exactly, at the cost of one viewshed per tip.
+- **Hiding height**: per cell, how tall a target can be and stay hidden from every watcher.
 - **Many observers**: cumulative viewsheds and a visibility index, exact (see [Many observers](#many-observers)).
 - **Point-to-point line of sight**, exact, for many pairs at once (radio links; see [Line of sight between points](#line-of-sight-between-points)).
 - **Reverse viewshed**: from which cells a target (a mast, a roof) can be seen, exact for every cell (see [Reverse viewshed](#reverse-viewshed)).
@@ -32,35 +33,39 @@ import viewshed
 
 dem = np.zeros((41, 41)); dem[15, :] = 5.0          # flat ground with a 5 m wall
 gt = (0.0, 1.0, 0.0, 41.0, 0.0, -1.0)               # GDAL-style geotransform
-seen = viewshed.viewshed(dem, gt, observer=(20.5, 20.5), observer_height=1.6)   # bool array
+terrain = viewshed.Terrain(dem, gt)                 # earth curvature and refraction are on
+
+seen = terrain.viewshed((20.5, 20.5), height=1.6)                              # bool array
 
 # zone of theoretical visibility: how many blade tips each cell can see from 2 m
 tips = [(10.5, 30.5, 150.0), (30.5, 30.5, 150.0)]
-counts = viewshed.ztv(dem, gt, tips, observer_height=2.0)                      # uint32 array
+counts = terrain.ztv(tips, observer_height=2.0)                                # uint32 array
 
 # reverse viewshed: from which cells is the top of a 30 m mast visible?
-seen_from = viewshed.reverse_viewshed(dem, gt, target=(20.5, 35.5), target_height=30.0)  # bool array
+seen_from = terrain.reverse_viewshed((20.5, 35.5), target_height=30.0)         # bool array
+
+# how tall can something be, per cell, and stay hidden from both watchers?
+tall = terrain.hiding_height([(20.5, 20.5), (5.5, 30.5, 10.0)])                # float array
 
 # exact shadow map for a sun in the south-east, 30 degrees up
-lit = viewshed.shadow(dem, gt, azimuth=135.0, elevation=30.0)                  # bool array
+lit = terrain.shadow(azimuth=135.0, elevation=30.0)                            # bool array
 
-# hours of direct sun per cell over midsummer's day (UTM 30N raster; needs pyproj for crs=)
+# hours of direct sun per cell over midsummer's day
 from datetime import datetime, timezone
 day = datetime(2026, 6, 21, tzinfo=timezone.utc), datetime(2026, 6, 22, tzinfo=timezone.utc)
-hours = viewshed.sun_hours(dem, gt, *day, lat=51.5, lon=-0.13)                   # float array
+hours = terrain.sun_hours(*day, lat=51.5, lon=-0.13)                           # float array
+
+# the model GRASS r.viewshed uses, cell for cell
+grass = viewshed.rviewshed(dem, gt, (20.5, 20.5), observer_height=1.6)         # bool array
 ```
 
-Options: `observer_height`, `target_height`, `max_distance`, `curvature` (default on), `refraction` (0.13), `earth_radius` (mean earth radius), `surface` (`"rviewshed"`, or `"bilinear"`: exact line of sight on the bilinear surface, observer at its exact point). The computation runs in Rust with the GIL released. `viewshed.reference` is the original pure-NumPy implementation, kept as an independent check.
+`Terrain(dem, transform, curvature=True, refraction=0.13, earth_radius=...)` checks and copies the raster once; the observer stands at its exact point. `Terrain.viewshed` takes `height`, `target_height`, `max_distance`, `crop` and `mode`: `"exact"` (the default), or `"fast"`, which answers the same question in floats and from samples: some cells are wrong, mostly hidden ones shown, with no bound on how many. The other methods are exact only. The computation runs in Rust with the GIL released. `viewshed.reference` is the original pure-NumPy implementation, kept as an independent check.
 
 `min_distance`, `azimuth=(start, end)` (clockwise from grid north) and `elevation=(low, high)` limit the field of view, in degrees. They only filter target cells, at the cell centre and ends included; ground outside them still blocks.
 
-## Surface model
-
-Heights at cell centres, bilinearly interpolated between them. A cell is visible when the straight line from the observer's eye to the point `target_height` above the cell centre stays on or above the surface. With curvature on, every point is lowered by d²/(2R)·(1 − refraction) at horizontal distance d. No-data (NaN) never blocks and is never visible.
-
 ## Bilinear surface
 
-`surface="bilinear"` treats the DEM as heights at cell centres joined by bilinear interpolation, puts the observer at its exact point (not snapped to a cell centre) and decides line of sight to every cell exactly on that surface. Each decision is made in floating point only when rigorous rounding-error bounds prove it; the rare undecided sightlines are settled in rational arithmetic. So the output is identical, cell for cell, to the exact oracle in [`conformance/`](https://github.com/Yibbzz/viewshed/tree/main/conformance). No-data (NaN) never blocks and is never visible; a patch (the square between four cell centres) with a no-data corner has no surface. A sightline is blocked only where it passes strictly below the surface along a stretch of positive length, so touching a single grid vertex between two patches without surface (possible only on exact lattice directions at the edge of no-data areas) doesn't block it.
+`Terrain` treats the DEM as heights at cell centres joined by bilinear interpolation, puts the observer at its exact point (not snapped to a cell centre) and decides line of sight to every cell exactly on that surface. Each decision is made in floating point only when rigorous rounding-error bounds prove it; the rare undecided sightlines are settled in rational arithmetic. So the output is identical, cell for cell, to the exact oracle in [`conformance/`](https://github.com/Yibbzz/viewshed/tree/main/conformance). No-data (NaN) never blocks and is never visible; a patch (the square between four cell centres) with a no-data corner has no surface. A sightline is blocked only where it passes strictly below the surface along a stretch of positive length, so touching a single grid vertex between two patches without surface (possible only on exact lattice directions at the edge of no-data areas) doesn't block it.
 
 Large rasters (32,768 cells or more) are computed outward from the observer in rings, split into 64 angular sectors that run in parallel. Each sector keeps an analytic horizon of the terrain inserted so far. A cell certainly below that horizon is hidden without a sightline walk, whole 4×4 blocks of such cells are skipped together, and a cell certainly above it only has its last few cells walked. Small rasters walk each sightline with a max-height pyramid.
 
@@ -79,44 +84,49 @@ Speed on 2,001 × 2,001 windows of real terrain (wall time, best of three, 4 cor
 
 The exact bilinear result is faster than this library's approximate r.viewshed-model sweep (same runs) on the Alps and Iowa windows, about level on the Wellington centre, and 1.3–1.8× slower where much of the terrain is visible (Kansas, the Wellington high point).
 
+## The r.viewshed model
+
+`rviewshed` is the model GRASS `r.viewshed` uses, so its results can be checked against GRASS. The observer stands at the centre of its cell. Every cell closer than the target is reduced to three height samples: its centre, and the two corners that bound it as seen from the observer, with each corner averaged from the four cells meeting there. A target (its cell centre plus `target_height`) is hidden when a closer cell's gradient, interpolated by angle at the target's direction, is steeper. With curvature on, every point is lowered by d²/(2R)·(1 − refraction) at horizontal distance d. No-data (NaN) never blocks and is never visible.
+
 ## Many observers
 
 `cumulative` counts, for every cell, how many of a list of observers can see it (points along a walking route, a set of viewpoints, masts of different heights); `visibility_index` puts an observer on every n-th cell and gives each cell the fraction of them that can see it, a map of how exposed each place is.
 
 ```python
-route = [(x1, y1), (x2, y2), (x3, y3, 10.0)]                  # (x, y) or (x, y, eye height)
-counts = viewshed.cumulative(dem, transform, route, observer_height=1.6)          # uint32 array
-vi = viewshed.visibility_index(dem, transform, stride=20, max_distance=3000.0)    # 0..1 per cell
+route = [(10.5, 30.5), (20.5, 20.5), (30.5, 10.5, 10.0)]        # (x, y) or (x, y, eye height)
+counts = terrain.cumulative(route, height=1.6)                    # uint32 array
+vi = terrain.visibility_index(stride=20, max_distance=3000.0)     # 0..1 per cell
 ```
 
-Both are exactly the sum of one viewshed per observer, on either surface model, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (Iowa and Kansas, 4 cores of an i5-8500T), 100 observers take about 2.3–2.6 s with the default surface and 2.7–5.8 s with `"bilinear"`. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
+Both are exactly the sum of one viewshed per observer, spread over all cores, so they are exact in the same sense as `viewshed`, and the cost is one viewshed per observer. On 1,001 × 1,001 cells at 10 m with a 3 km range (Iowa and Kansas, 4 cores of an i5-8500T), 100 observers take about 2.7–5.8 s. Cells beyond `max_distance` of an observer count as not seen by it, so the index is lower near the raster's edge.
 
 With a `max_distance` each observer only costs the window within it, in time and in memory: the counts are one array shared by all threads, and at most one viewshed per thread is in flight, so the number of observers and the size of the raster don't multiply the memory. The result is identical to summing whole-raster viewsheds, and doesn't depend on the number of cores.
 
 Both take `progress=`, a function called as `progress(done, total)` while observers finish, on the calling thread. Returning `False` stops the run and raises `viewshed.Cancelled`; an exception stops it and propagates; Ctrl-C works too (the observers in flight are finished first):
 
 ```python
-counts = viewshed.cumulative(dem, transform, route, progress=lambda done, total: print(f"{done}/{total}"))
+counts = terrain.cumulative(route, progress=lambda done, total: print(f"{done}/{total}"))
 ```
 
 ## Line of sight between points
 
-`intervisible` decides exactly whether pairs of points can see each other: radio masts, sensors, any two points anywhere in the raster, each at a height above the ground.
+`Terrain.line_of_sight` decides exactly whether pairs of points can see each other: radio masts, sensors, any two points anywhere in the raster, each at a height above the ground.
 
 ```python
 masts = [(20.5, 20.5, 30.0)]                                # (x, y, height above ground)
 sites = [(5.5, 30.5, 2.0), (35.5, 10.5, 2.0)]
-ok = viewshed.intervisible(dem, transform, masts, sites)     # bool array, one per pair
+ok = terrain.line_of_sight(masts, sites)                    # bool array, one per pair
 ```
 
-The model is the bilinear surface (as `surface="bilinear"`): two points see each other when the segment between them is nowhere strictly below the surface along a stretch of positive length, with earth curvature and refraction as for viewsheds. The answer doesn't depend on which point is first, and for targets on cell centres it equals the bilinear viewshed. Most of each sightline is cleared by a bound (a bilinear patch never rises above its highest corner); stretches close to the ground are decided per patch in floating point with rigorous error margins, and the rare ones within the margin in exact rational arithmetic. On a 2,001 × 2,001 raster at 10 m, 20,000 links of up to 6 km take about 1 s on a 4-core laptop (about 50 µs per link).
+The model is the bilinear surface: two points see each other when the segment between them is nowhere strictly below the surface along a stretch of positive length, with earth curvature and refraction as for viewsheds. The answer doesn't depend on which point is first, and for targets on cell centres it equals the bilinear viewshed. Most of each sightline is cleared by a bound (a bilinear patch never rises above its highest corner); stretches close to the ground are decided per patch in floating point with rigorous error margins, and the rare ones within the margin in exact rational arithmetic. On a 2,001 × 2,001 raster at 10 m, 20,000 links of up to 6 km take about 1 s on a 4-core laptop (about 50 µs per link).
 
 ## Fresnel clearance
 
 `fresnel_clearance` gives the worst clearance of a radio link through the first Fresnel zone.
 
 ```python
-ratio, t = viewshed.fresnel_clearance(dem, transform, a, b, frequency=2.4e9, return_position=True)
+a, b = (5.5, 30.5, 10.0), (35.5, 10.5, 10.0)
+ratio, t = terrain.fresnel_clearance(a, b, frequency=2.4e9, return_position=True)
 ```
 
 The link ends are `(x, y, height above the surface)` in metres. The result is the minimum, along the link, of the vertical clearance between the sightline and the terrain divided by the first-zone radius `sqrt(lambda d1 d2 / D)`. A ratio of 1 means the whole first zone is clear, 0.6 is the usual planning target, 0 is grazing, and a negative ratio means the terrain blocks the line itself. `t` is the position of the worst point from `a` to `b`.
@@ -130,18 +140,17 @@ Cells may differ from square by a relative 1e-9 and are then treated as square, 
 `reverse_viewshed` turns the question round: from which cells can a target at (x, y), `target_height` above the ground, be seen by an observer `observer_height` above each cell?
 
 ```python
-seen_from = viewshed.reverse_viewshed(dem, transform, target=(x, y), target_height=30.0,
-                                      observer_height=1.6, surface="bilinear")   # bool array
+seen_from = terrain.reverse_viewshed((20.5, 35.5), target_height=30.0, observer_height=1.6)   # bool array
 ```
 
-A cell is `True` when a viewshed from that cell would show the target, for every cell. On the bilinear surface that costs one exact viewshed: the sightline is the same segment both ways, the blocking rule (strictly below the surface along a stretch of positive length) doesn't depend on direction, and the curvature drop below the chord at a point is the same seen from either end, so it is the viewshed from the target with the two heights swapped (checked against the exact oracle run forwards from every cell). The target stays at its exact point; observers stand at cell centres. The `"rviewshed"` model isn't symmetric (only cells nearer the observer block), so there every cell looks at the target's cell centre in turn, as `ztv` does: exact for the model but slower (2,001 × 2,001, 4 cores: 6.7 s, against 2.3 s for the bilinear reverse viewshed and 1.4 s for an ordinary r.viewshed-model viewshed). Taking the viewshed from the target instead differed on 0.2–1.1% of cells in our tests (41 × 41 rough rasters).
+A cell is `True` when a viewshed from that cell would show the target, for every cell. That costs one exact viewshed: the sightline is the same segment both ways, the blocking rule (strictly below the surface along a stretch of positive length) doesn't depend on direction, and the curvature drop below the chord at a point is the same seen from either end, so it is the viewshed from the target with the two heights swapped (checked against the exact oracle run forwards from every cell). The target stays at its exact point; observers stand at cell centres. It takes about 2.3 s on 2,001 × 2,001 cells (4 cores).
 
 ## Shadow maps
 
 `shadow` marks every cell lit or in shadow for a sun at a given azimuth (degrees clockwise from north) and elevation (degrees above the horizon), exactly, on the same bilinear surface as the exact viewshed.
 
 ```python
-lit = viewshed.shadow(dem, transform, azimuth=135.0, elevation=30.0)   # bool array, True = lit
+lit = terrain.shadow(azimuth=135.0, elevation=30.0)   # bool array, True = lit
 ```
 
 A cell is in shadow when its ray towards the sun passes strictly below the surface along a stretch of positive length; rays that leave the raster are lit, and no-data cells are `False` and never cast shadow. The result is exact for the sun's direction vector as computed from the two angles in floating point (cardinal azimuths are exact): at 45°, for example, the ray rises by `tan(45°)` = 0.9999999999999999 per unit, not 1, which can move a shadow's edge by a cell on terrain built to tie. Most cells are certified lit by a running maximum along strips in the sun's direction; the rest are decided on their own ray with rigorous rounding-error bounds, and true ties in exact rational arithmetic. Earth curvature and refraction work as for viewsheds (refraction above 1 is rejected).
@@ -150,24 +159,24 @@ An exact shadow map takes about 0.5 s for 4 million cells (2,001 × 2,001 window
 
 ## Horizon maps
 
-`horizon_map` gives, for every cell, the elevation angle (degrees) of the highest terrain ahead in one direction: the input for sky view factor, terrain openness or a quick look at where the sun clears the skyline.
+`horizon` gives, for every cell, the elevation angle (degrees) of the highest terrain ahead in one direction: the input for sky view factor, terrain openness or a quick look at where the sun clears the skyline.
 
 ```python
-h = viewshed.horizon_map(dem, transform, azimuth=135.0)      # degrees, south-east
+h = terrain.horizon(azimuth=135.0)      # degrees, south-east
 ```
 
 Same surface as `shadow`: heights at cell centres, bilinear between them, and the surface continues one cell beyond the outer cell centres, at the edge heights. Each value is the highest elevation angle of any point ahead on a stretch of positive length (no-data never counts), with earth curvature and refraction as for viewsheds. Cells with only no-data ahead get −90, no-data cells NaN. Negative horizons stay negative: GRASS `r.horizon` clamps at 0 (`np.maximum(h, 0)` to compare). A cell is shadowed by a sun at that azimuth exactly when the sun is below its horizon, so horizon maps and `shadow` agree. A horizon or shadow follows the floating-point direction of its azimuth, which is exact at multiples of 90°; at others (45° included) the rounding can make a ray touch a neighbouring patch that the ideal direction only meets at a corner.
 
-Exact to within 10⁻⁹ in the tangent of the angle (certified for every cell), up to the final arctangent. Strips along the direction hold a tree of upper convex hulls of patch corners (with each strip's sideways tilt taken out), so most of the terrain ahead is ruled out without being looked at; the rest is evaluated in closed form with rigorous error bounds, and the rare cells that can't be bounded tightly enough are settled with their stretches decided in exact rational arithmetic. Speed depends on the terrain: one direction over 1,001 × 1,001 cells takes about 1.5 s on mountains (Alps, 30 m) and rolling farmland (Iowa, 10 m), 3–5 s on flat plains (Kansas, 10 m) and under 1 s on a smooth tilted plane (4 cores). The slowest case we know of is artificial: a tilted plane with centimetre noise, about 13 s, where many distant patches come within a hair of the horizon and can't be ruled out early. GRASS `r.horizon` agrees in grid-aligned directions, but in directions off the grid axes on rough terrain it is more than 0.5° off on 9–30% of cells (it samples along the ray), with 0.5–3.7% of cells flipping between lit and shadowed. It is also slower in wall time (3.5–8.8 s single-threaded against 0.8–2.0 s on 4 cores, 1,001 × 1,001, one direction), and about as fast per core. To compare, put the raster on its zone's central meridian or rotate the azimuth: `r.horizon` turns its directions to true north by the projection's grid convergence, while `horizon_map` uses grid north.
+Exact to within 10⁻⁹ in the tangent of the angle (certified for every cell), up to the final arctangent. Strips along the direction hold a tree of upper convex hulls of patch corners (with each strip's sideways tilt taken out), so most of the terrain ahead is ruled out without being looked at; the rest is evaluated in closed form with rigorous error bounds, and the rare cells that can't be bounded tightly enough are settled with their stretches decided in exact rational arithmetic. Speed depends on the terrain: one direction over 1,001 × 1,001 cells takes about 1.5 s on mountains (Alps, 30 m) and rolling farmland (Iowa, 10 m), 3–5 s on flat plains (Kansas, 10 m) and under 1 s on a smooth tilted plane (4 cores). The slowest case we know of is artificial: a tilted plane with centimetre noise, about 13 s, where many distant patches come within a hair of the horizon and can't be ruled out early. GRASS `r.horizon` agrees in grid-aligned directions, but in directions off the grid axes on rough terrain it is more than 0.5° off on 9–30% of cells (it samples along the ray), with 0.5–3.7% of cells flipping between lit and shadowed. It is also slower in wall time (3.5–8.8 s single-threaded against 0.8–2.0 s on 4 cores, 1,001 × 1,001, one direction), and about as fast per core. To compare, put the raster on its zone's central meridian or rotate the azimuth: `r.horizon` turns its directions to true north by the projection's grid convergence, while `horizon` uses grid north.
 
 ## Sky view factor and openness
 
 `sky_view_factor` and `openness` aggregate exact horizon maps over several directions. The horizons are exact on the bilinear surface; only the number of azimuths is a sampling approximation.
 
 ```python
-svf = viewshed.sky_view_factor(dem, transform, kind="visible_sky", azimuths=32)
-iso = viewshed.sky_view_factor(dem, transform, kind="isotropic", azimuths=32)
-opn = viewshed.openness(dem, transform, kind="positive", azimuths=32)
+svf = terrain.sky_view_factor(kind="visible_sky", azimuths=32)
+iso = terrain.sky_view_factor(kind="isotropic", azimuths=32)
+opn = terrain.openness(kind="positive", azimuths=32)
 ```
 
 The visible-sky factor (Zakšek et al. 2011) is `1 - mean(sin(max(H, 0)))` over the horizon elevations `H`. The isotropic factor is the diffuse sky view factor of Dozier & Frew (1990) for the local sloped surface, counting only sky above the horizontal and the slope's own plane: an open slope S gives `(1 + cos S) / 2`. Positive openness is the mean of `90° - H` (Yokoyama et al. 2002); negative openness measures the terrain below the surface. The directions are evenly spaced clockwise from grid north, 32 by default. `max_distance` limits the terrain that counts.
@@ -181,7 +190,8 @@ With `pip install viewshed[io]` (rasterio), `viewshed.io` reads DEMs and writes 
 ```python
 from viewshed import io
 dem = io.read_dem("dem.tif")
-io.write_raster("seen.tif", viewshed.viewshed(dem.z, dem.transform, (x, y)), dem)
+terrain = viewshed.Terrain(dem.z, dem.transform)
+io.write_raster("seen.tif", terrain.viewshed((x, y)), dem)
 ```
 
 ## Sun hours
@@ -191,8 +201,8 @@ io.write_raster("seen.tif", viewshed.viewshed(dem.z, dem.transform, (x, y)), dem
 ```python
 from datetime import datetime, timedelta, timezone
 utc = timezone.utc
-hours = viewshed.sun_hours(dem, transform, datetime(2026, 6, 21, tzinfo=utc), datetime(2026, 6, 22, tzinfo=utc),
-                           step=timedelta(minutes=15), crs="EPSG:32630")       # float array, hours
+hours = terrain.sun_hours(datetime(2026, 6, 21, tzinfo=utc), datetime(2026, 6, 22, tzinfo=utc),
+                          step=timedelta(minutes=15), crs="EPSG:32630")       # float array, hours
 sun = viewshed.sun_position(51.5, -0.13, datetime(2026, 6, 21, 12, tzinfo=utc))  # azimuth, elevation, elevation_true
 ```
 
