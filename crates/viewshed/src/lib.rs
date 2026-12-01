@@ -57,7 +57,7 @@ pub use sky::{openness, sky_view_factor, Openness, OpennessOptions, SkyOptions, 
 #[doc(hidden)]
 pub use shadow::shadow_vec;
 pub use sunpos::{sun_hours, sun_hours_between, sun_position, sun_samples, SunPosition};
-pub use terrain::{Earth, Mode, Observer, Terrain, Viewshed};
+pub use terrain::{Earth, Mode, Observer, Progress, Range, Terrain, Viewshed};
 pub use ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
 
 /// Something went wrong before any visibility was computed.
@@ -110,6 +110,8 @@ pub enum Error {
     InvalidAzimuthCount,
     /// A minimum distance that isn't a finite number >= 0.
     InvalidMinDistance,
+    /// An eye or target height that isn't a finite number >= 0.
+    InvalidHeight,
     /// A height that is infinite (no-data is NaN).
     InfiniteHeight { row: usize, col: usize },
     /// A refraction and earth radius that don't give a finite curvature drop.
@@ -155,6 +157,7 @@ impl fmt::Display for Error {
             Error::InvalidStride => write!(f, "stride must be at least 1"),
             Error::InvalidAzimuthCount => write!(f, "the number of directions must be at least 1"),
             Error::InvalidMinDistance => write!(f, "min_distance must be finite and >= 0"),
+            Error::InvalidHeight => write!(f, "heights must be finite and >= 0"),
             Error::InfiniteHeight { row, col } => write!(f, "the height at row {row}, column {col} is infinite (use NaN for no-data)"),
             Error::InvalidCurvature => write!(f, "refraction and earth_radius must give a finite curvature drop"),
             Error::ModeUnsupported => write!(f, "not available in this mode"),
@@ -461,6 +464,10 @@ pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<V
 fn check_options(opts: &Options) -> Result<(), Error> {
     if opts.max_distance.is_some_and(f64::is_nan) {
         return Err(Error::InvalidMaxDistance);
+    }
+    // (a negative height has an answer here; the Python functions and Terrain reject it)
+    if !(opts.observer_height.is_finite() && opts.target_height.is_finite()) {
+        return Err(Error::InvalidHeight);
     }
     check_drop(opts.drop_factor())
 }

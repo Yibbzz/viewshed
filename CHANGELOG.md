@@ -2,6 +2,19 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## Unreleased
+
+### Added
+- `viewshed.Terrain` / `viewshed::Terrain`: a raster and its earth, checked once, with every question as a method: `viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`, `ztv`, `line_of_sight`, `hiding_height`, `fresnel_clearance`, `shadow`, `sun_hours`, `horizon`, `sky_view_factor` and `openness`. Everything is on the bilinear surface. `viewshed` also has a fast, approximate mode (`mode="fast"`); the default is exact.
+- `Terrain.hiding_height`: per cell, how tall a target can be and stay hidden from every watcher.
+- `Terrain.ztv` is exact on the bilinear surface: the sum of the targets' reverse viewsheds. The function `ztv` is on the r.viewshed model.
+
+### Fixed
+- An infinite or NaN `observer_height` or `target_height` is an error in every Python function, in every method of `Terrain`, and in the Rust viewshed functions (`viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`). In 0.5.0 an infinite one panicked on the bilinear surface (0.5.0's note on infinite heights holds for the raster's heights and for points only).
+
+### Breaking (Rust only)
+- `Error` has new variants, `ModeUnsupported` and `InvalidHeight`.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added

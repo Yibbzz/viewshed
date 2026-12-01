@@ -542,11 +542,132 @@ impl PyTerrain {
         Ok(PyArray1::from_vec(py, h).reshape([self.1, self.2])?.into_any())
     }
 
-    fn line_of_sight(&self, py: Python<'_>, a: (f64, f64, f64), b: (f64, f64, f64), mode_name: &str) -> PyResult<bool> {
-        let o = |p: (f64, f64, f64)| vs::Observer { x: p.0, y: p.1, height: p.2 };
-        let m = mode(mode_name)?;
-        py.detach(|| self.0.line_of_sight(o(a), o(b), m)).map_err(value_error)
+    fn lines_of_sight<'py>(&self, py: Python<'py>, pairs: Vec<PyPair>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let (m, p) = (mode(mode_name)?, observer_pairs(pairs));
+        let seen = py.detach(|| self.0.lines_of_sight(&p, m)).map_err(value_error)?;
+        Ok(PyArray1::from_vec(py, seen).into_any())
     }
+
+    fn fresnel_clearance<'py>(&self, py: Python<'py>, pairs: Vec<PyPair>, frequency: f64, mode_name: &str) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (m, p) = (mode(mode_name)?, observer_pairs(pairs));
+        let out = py.detach(|| self.0.fresnel_clearance(&p, frequency, m)).map_err(value_error)?;
+        let ratio: Vec<f64> = out.iter().map(|c| c.ratio).collect();
+        let t: Vec<f64> = out.iter().map(|c| c.t).collect();
+        Ok((PyArray1::from_vec(py, ratio).into_any(), PyArray1::from_vec(py, t).into_any()))
+    }
+
+    fn reverse_viewshed<'py>(&self, py: Python<'py>, target: (f64, f64, f64), observer_height: f64, max_distance: Option<f64>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let seen = py.detach(|| self.0.reverse_viewshed(observer(target), observer_height, max_distance, m)).map_err(value_error)?;
+        self.raster(py, seen)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cumulative<'py>(
+        &self,
+        py: Python<'py>,
+        observers: Vec<(f64, f64, f64)>,
+        target_height: f64,
+        max_distance: Option<f64>,
+        min_distance: f64,
+        mode_name: &str,
+        progress: Option<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let obs: Vec<vs::Observer> = observers.into_iter().map(observer).collect();
+        let range = vs::Range { target_height, min_distance, max_distance };
+        let counts = run_with_progress(py, progress, |report| self.0.cumulative(&obs, range, m, report))?;
+        self.raster(py, counts)
+    }
+
+    fn ztv<'py>(
+        &self,
+        py: Python<'py>,
+        targets: Vec<(f64, f64, f64)>,
+        observer_height: f64,
+        max_distance: Option<f64>,
+        mode_name: &str,
+        progress: Option<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let targets: Vec<vs::Observer> = targets.into_iter().map(observer).collect();
+        let counts = run_with_progress(py, progress, |report| self.0.ztv(&targets, observer_height, max_distance, m, report))?;
+        self.raster(py, counts)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visibility_index<'py>(
+        &self,
+        py: Python<'py>,
+        stride: usize,
+        height: f64,
+        target_height: f64,
+        max_distance: Option<f64>,
+        min_distance: f64,
+        mode_name: &str,
+        progress: Option<Bound<'py, PyAny>>,
+    ) -> PyResult<(Bound<'py, PyAny>, usize)> {
+        let m = mode(mode_name)?;
+        let range = vs::Range { target_height, min_distance, max_distance };
+        let (frac, k) = run_with_progress(py, progress, |report| self.0.visibility_index(stride, height, range, m, report))?;
+        Ok((self.raster(py, frac)?, k))
+    }
+
+    fn shadow<'py>(&self, py: Python<'py>, azimuth: f64, elevation: f64, target_height: f64, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let sun = Sun { azimuth_deg: azimuth, elevation_deg: elevation };
+        let lit = py.detach(|| self.0.shadow(sun, target_height, m)).map_err(value_error)?;
+        self.raster(py, lit)
+    }
+
+    fn sun_hours<'py>(&self, py: Python<'py>, positions: Vec<(f64, f64, f64)>, target_height: f64, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let suns: Vec<(Sun, f64)> = positions.into_iter().map(|(a, e, w)| (Sun { azimuth_deg: a, elevation_deg: e }, w)).collect();
+        let hours = py.detach(|| self.0.sun_hours(&suns, target_height, m)).map_err(value_error)?;
+        self.raster(py, hours)
+    }
+
+    fn horizon<'py>(&self, py: Python<'py>, azimuth: f64, target_height: f64, max_distance: Option<f64>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let h = py.detach(|| self.0.horizon(azimuth, target_height, max_distance, m)).map_err(value_error)?;
+        self.raster(py, h)
+    }
+
+    fn sky_view_factor<'py>(&self, py: Python<'py>, kind: &str, azimuths: usize, target_height: f64, max_distance: Option<f64>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let kind = match kind {
+            "visible_sky" => SkyViewFactor::VisibleSky,
+            "isotropic" => SkyViewFactor::Isotropic,
+            _ => return Err(PyValueError::new_err(format!("unknown sky view factor {kind:?}: use 'visible_sky' or 'isotropic'"))),
+        };
+        let f = py.detach(|| self.0.sky_view_factor(kind, azimuths, target_height, max_distance, m)).map_err(value_error)?;
+        self.raster(py, f)
+    }
+
+    fn openness<'py>(&self, py: Python<'py>, kind: &str, azimuths: usize, max_distance: Option<f64>, mode_name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let m = mode(mode_name)?;
+        let kind = match kind {
+            "positive" => Openness::Positive,
+            "negative" => Openness::Negative,
+            _ => return Err(PyValueError::new_err(format!("unknown openness {kind:?}: use 'positive' or 'negative'"))),
+        };
+        let o = py.detach(|| self.0.openness(kind, azimuths, max_distance, m)).map_err(value_error)?;
+        self.raster(py, o)
+    }
+}
+
+impl PyTerrain {
+    fn raster<'py, T: numpy::Element>(&self, py: Python<'py>, v: Vec<T>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(PyArray1::from_vec(py, v).reshape([self.1, self.2])?.into_any())
+    }
+}
+
+fn observer((x, y, height): (f64, f64, f64)) -> vs::Observer {
+    vs::Observer { x, y, height }
+}
+
+fn observer_pairs(pairs: Vec<PyPair>) -> Vec<(vs::Observer, vs::Observer)> {
+    pairs.into_iter().map(|(a, b)| (observer(a), observer(b))).collect()
 }
 
 #[pymodule]

@@ -100,8 +100,8 @@ def _range(name, limits):
 
 def _heights(*pairs):
     for name, value in pairs:
-        if not (value >= 0):
-            raise ValueError(f"{name} must be >= 0")
+        if not (0 <= value < math.inf):
+            raise ValueError(f"{name} must be finite and >= 0")
 
 
 def _window(gt, shape, x, y, distance):
@@ -261,6 +261,20 @@ def fresnel_clearance(dem, transform, a, b, frequency, curvature=True, refractio
     return (ratio, t) if return_position else ratio
 
 
+def _observers(observers, height):
+    obs = []
+    for i, p in enumerate(observers):
+        p = [float(v) for v in p]
+        if len(p) == 2:
+            p.append(float(height))
+        if len(p) != 3:
+            raise ValueError(f"observer {i}: expected (x, y) or (x, y, height)")
+        if not (0 <= p[2] < math.inf):
+            raise ValueError(f"observer {i}: height must be finite and >= 0")
+        obs.append(tuple(p))
+    return obs
+
+
 def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0,
                max_distance=None, curvature=True, refraction=0.13,
                earth_radius=MEAN_EARTH_RADIUS, surface="rviewshed",
@@ -285,16 +299,7 @@ def cumulative(dem, transform, observers, observer_height=1.6, target_height=0.0
     flight, at most one per core.
     """
     _heights(("observer_height", observer_height), ("target_height", target_height))
-    obs = []
-    for i, p in enumerate(observers):
-        p = [float(v) for v in p]
-        if len(p) == 2:
-            p.append(float(observer_height))
-        if len(p) != 3:
-            raise ValueError(f"observer {i}: expected (x, y) or (x, y, height)")
-        if not (p[2] >= 0):
-            raise ValueError(f"observer {i}: height must be >= 0")
-        obs.append(tuple(p))
+    obs = _observers(observers, observer_height)
     return _viewshed.cumulative(_dem(dem), _transform(transform), obs, float(target_height),
                                 _distance(max_distance), bool(curvature), float(refraction),
                                 float(earth_radius), str(surface), float(min_distance),
@@ -328,6 +333,15 @@ def visibility_index(dem, transform, stride=10, observer_height=1.6, target_heig
     return frac
 
 
+def _targets(targets):
+    tg = []
+    for t in targets:
+        x, y, h = (float(v) for v in t)
+        _heights(("target height", h))
+        tg.append((x, y, h))
+    return tg
+
+
 def ztv(dem, transform, targets, observer_height=2.0, max_distance=None, method="forward",
         curvature=True, refraction=0.13, earth_radius=MEAN_EARTH_RADIUS):
     """Zone of theoretical visibility: for every cell, how many targets it can see.
@@ -341,11 +355,7 @@ def ztv(dem, transform, targets, observer_height=2.0, max_distance=None, method=
     Returns a uint32 array shaped like `dem`; no-data cells are 0.
     """
     _heights(("observer_height", observer_height))
-    tg = []
-    for t in targets:
-        x, y, h = (float(v) for v in t)
-        _heights(("target height", h))
-        tg.append((x, y, h))
+    tg = _targets(targets)
     return _viewshed.ztv(_dem(dem), _transform(transform), tg, float(observer_height),
                          _distance(max_distance), str(method), bool(curvature),
                          float(refraction), float(earth_radius))
@@ -503,6 +513,20 @@ def _centre_and_convergence(dem, transform, crs):
     return lat, lon, -north
 
 
+def _samples(dem, transform, start, end, step, lat, lon, crs, grid_convergence):
+    if crs is not None:
+        c_lat, c_lon, c_conv = _centre_and_convergence(dem, transform, crs)
+        lat = c_lat if lat is None else lat
+        lon = c_lon if lon is None else lon
+        if grid_convergence is None:
+            grid_convergence = c_conv
+    if lat is None or lon is None:
+        raise ValueError("pass lat and lon, or crs= to take them from the raster's centre")
+    return _viewshed.sun_samples(float(lat), float(lon), _unix(start, "start"),
+                                 _unix(end, "end"), _seconds(step),
+                                 float(grid_convergence or 0.0))
+
+
 def sun_hours(dem, transform, start, end, step=timedelta(minutes=15), lat=None, lon=None,
               crs=None, grid_convergence=None, target_height=0.0, curvature=True,
               refraction=0.13, earth_radius=MEAN_EARTH_RADIUS):
@@ -526,18 +550,8 @@ def sun_hours(dem, transform, start, end, step=timedelta(minutes=15), lat=None, 
     Each sample's shadow map is exact (see `shadow`) for the sun position computed by
     the package; the sum over time is a midpoint-rule estimate, as fine as `step`.
     """
-    if crs is not None:
-        c_lat, c_lon, c_conv = _centre_and_convergence(dem, transform, crs)
-        lat = c_lat if lat is None else lat
-        lon = c_lon if lon is None else lon
-        if grid_convergence is None:
-            grid_convergence = c_conv
-    if lat is None or lon is None:
-        raise ValueError("pass lat and lon, or crs= to take them from the raster's centre")
+    samples = _samples(dem, transform, start, end, step, lat, lon, crs, grid_convergence)
     _heights(("target_height", target_height))
-    samples = _viewshed.sun_samples(float(lat), float(lon), _unix(start, "start"),
-                                    _unix(end, "end"), _seconds(step),
-                                    float(grid_convergence or 0.0))
     return _viewshed.sun_hours(_dem(dem), _transform(transform), samples, float(target_height),
                                bool(curvature), float(refraction), float(earth_radius))
 
@@ -578,8 +592,93 @@ class Terrain:
         return visible[window].copy(), window
 
     def line_of_sight(self, a, b, mode="exact"):
-        """Do `a` and `b`, (x, y, height above the surface) each, see each other? Exact only."""
-        return self._terrain.line_of_sight(tuple(float(v) for v in a), tuple(float(v) for v in b), str(mode))
+        """Does each point in `a` see the matching point in `b`? (x, y, height above the surface),
+        one point or an array of shape (n, 3) each, as for `intervisible`. A bool, or a bool
+        array of length n. Exact only."""
+        pairs, single = _pairs(a, b)
+        seen = self._terrain.lines_of_sight(pairs, str(mode))
+        return bool(seen[0]) if single else seen
+
+    def fresnel_clearance(self, a, b, frequency, return_position=False, mode="exact"):
+        """The worst fraction of the first Fresnel zone left clear, per link, as the function
+        `fresnel_clearance`. Radio planning usually takes refraction=0.25 (k = 4/3): set it on
+        the Terrain. Exact only."""
+        pairs, single = _pairs(a, b)
+        ratio, t = self._terrain.fresnel_clearance(pairs, float(frequency), str(mode))
+        if single:
+            ratio, t = float(ratio[0]), float(t[0])
+        return (ratio, t) if return_position else ratio
+
+    def reverse_viewshed(self, target, target_height=0.0, observer_height=1.6, max_distance=None, mode="exact"):
+        """From which cells can a target at (x, y) be seen? As the function `reverse_viewshed`
+        with surface="bilinear". Exact only."""
+        _heights(("target_height", target_height), ("observer_height", observer_height))
+        x, y = (float(v) for v in target)
+        try:
+            return self._terrain.reverse_viewshed((x, y, float(target_height)), float(observer_height),
+                                                  _distance(max_distance), str(mode))
+        except ValueError as e:
+            raise ValueError(str(e).replace("the observer", "the target")) from None
+
+    def cumulative(self, observers, height=1.6, target_height=0.0, max_distance=None, min_distance=0.0,
+                   mode="exact", progress=None):
+        """For every cell, how many of `observers`, (x, y) or (x, y, eye height) each, can see it:
+        as the function `cumulative` with surface="bilinear". (x, y) ones use `height`. Exact only."""
+        _heights(("height", height), ("target_height", target_height))
+        return self._terrain.cumulative(_observers(observers, height), float(target_height), _distance(max_distance),
+                                        float(min_distance), str(mode), _progress(progress))
+
+    def visibility_index(self, stride=10, height=1.6, target_height=0.0, max_distance=None, min_distance=0.0,
+                         mode="exact", progress=None):
+        """The fraction of observers on every `stride`-th cell that can see each cell: as the
+        function `visibility_index` with surface="bilinear". Exact only."""
+        _heights(("height", height), ("target_height", target_height))
+        if int(stride) < 1:
+            raise ValueError("stride must be at least 1")
+        return self._terrain.visibility_index(int(stride), float(height), float(target_height), _distance(max_distance),
+                                              float(min_distance), str(mode), _progress(progress))[0]
+
+    def ztv(self, targets, observer_height=2.0, max_distance=None, mode="exact", progress=None):
+        """Zone of theoretical visibility: for every cell, how many of `targets`, (x, y, height
+        above the surface) each, an eye `observer_height` above it can see. The sum of the
+        targets' reverse viewsheds on the bilinear surface (the function `ztv` is on another
+        surface, r.viewshed's). Exact only."""
+        _heights(("observer_height", observer_height))
+        return self._terrain.ztv(_targets(targets), float(observer_height), _distance(max_distance), str(mode),
+                                 _progress(progress))
+
+    def shadow(self, azimuth, elevation, target_height=0.0, mode="exact"):
+        """Which cells are lit by a sun at (azimuth, elevation)? As the function `shadow`. Exact only."""
+        _heights(("target_height", target_height))
+        return self._terrain.shadow(float(azimuth), float(elevation), float(target_height), str(mode))
+
+    def sun_hours(self, start, end, step=timedelta(minutes=15), lat=None, lon=None, crs=None, grid_convergence=None,
+                  target_height=0.0, mode="exact"):
+        """Hours of direct sun from `start` to `end`, as the function `sun_hours`. Exact only."""
+        samples = _samples(np.broadcast_to(0.0, self.shape), self.transform, start, end, step, lat, lon, crs, grid_convergence)
+        _heights(("target_height", target_height))
+        return self._terrain.sun_hours(samples, float(target_height), str(mode))
+
+    def horizon(self, azimuth, target_height=0.0, max_distance=None, mode="exact"):
+        """The horizon's elevation angle in degrees towards `azimuth`, from every cell: as the
+        function `horizon_map`. Exact only."""
+        _heights(("target_height", target_height))
+        return self._terrain.horizon(float(azimuth), float(target_height), _distance(max_distance), str(mode))
+
+    def sky_view_factor(self, kind="visible_sky", azimuths=32, target_height=0.0, max_distance=None, mode="exact"):
+        """The fraction of the sky visible from every cell, as the function `sky_view_factor`.
+        The horizons are exact; the directions are a sample. Exact only."""
+        _heights(("target_height", target_height))
+        if int(azimuths) != azimuths or azimuths < 1:
+            raise ValueError("azimuths must be an integer of at least 1")
+        return self._terrain.sky_view_factor(str(kind), int(azimuths), float(target_height), _distance(max_distance), str(mode))
+
+    def openness(self, kind="positive", azimuths=32, max_distance=None, mode="exact"):
+        """Terrain openness in degrees, as the function `openness`: always without earth
+        curvature, whatever the Terrain's. Exact only."""
+        if int(azimuths) != azimuths or azimuths < 1:
+            raise ValueError("azimuths must be an integer of at least 1")
+        return self._terrain.openness(str(kind), int(azimuths), _distance(max_distance), str(mode))
 
     def hiding_height(self, watchers, height=1.6, max_distance=None, mode="exact"):
         """How tall can a target be and stay hidden from every watcher? A float64 array: per
