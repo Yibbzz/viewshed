@@ -4,7 +4,8 @@
 //!        [curvature 0|1] [refraction] [earth_radius]   (curvature is off unless given)
 //! Prints the computation time in seconds on stdout.
 use std::{env, fs, time::Instant};
-use viewshed::{ztv, Grid, ZtvMethod, ZtvOptions, ZtvTarget};
+use viewshed::internal::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
+use viewshed::{Grid};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

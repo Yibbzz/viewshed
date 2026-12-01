@@ -9,7 +9,7 @@ and are never visible. Flat earth only. The Rust crate's `Surface::Bilinear`
 computes the same model exactly; sampling, this one can differ from it on
 sightlines that graze the surface between samples.
 
-Use `viewshed.viewshed` for real work: it is exact, much faster, and supports
+Use `viewshed.Terrain` for real work: it is exact, much faster, and supports
 curvature and refraction.
 """
 

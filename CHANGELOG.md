@@ -12,8 +12,11 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 ### Fixed
 - An infinite or NaN `observer_height` or `target_height` is an error in every Python function, in every method of `Terrain`, and in the Rust viewshed functions (`viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`). In 0.5.0 an infinite one panicked on the bilinear surface (0.5.0's note on infinite heights holds for the raster's heights and for points only).
 
-### Breaking (Rust only)
-- `Error` has new variants, `ModeUnsupported` and `InvalidHeight`.
+### Breaking
+- The functions are gone; ask `Terrain` instead (Python and Rust): `viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`, `ztv`, `shadow`, `sun_hours`, `sky_view_factor`, `openness` and `fresnel_clearance` are its methods, `horizon_map` is `Terrain.horizon` and `intervisible` is `Terrain.line_of_sight`. Their answers are unchanged, except `ztv`'s (above).
+- The r.viewshed model is one function, `rviewshed`, the same answers as `viewshed(surface="rviewshed")` had. `viewshed` had that model as its default; `Terrain.viewshed` is exact on the bilinear surface, so its answers differ. `reverse_viewshed`, `cumulative`, `visibility_index` and `ztv` no longer have that model.
+- `observer_height` is `height` in `Terrain.viewshed`, `cumulative` and `visibility_index`.
+- Rust: `Error` has new variants, `ModeUnsupported` and `InvalidHeight`; the sampled `line_of_sight`, deprecated since 0.4.0, is gone.
 
 ## 0.5.0 (2026-12-01)
 

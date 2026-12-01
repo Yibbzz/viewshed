@@ -1,7 +1,7 @@
 """The isotropic sky view factor against a direct integral over the sky, not the closed form."""
 import numpy as np
 import pytest
-import viewshed
+import functions
 
 
 def integral(gx, gy, horizons, steps=20001):
@@ -23,7 +23,7 @@ def test_open_slope(slope, turn):
     s, t = np.tan(np.radians(slope)), np.radians(turn)
     y, x = np.mgrid[20:-21:-1, -20:21]
     z = s * (x * np.sin(t) + y * np.cos(t))
-    f = viewshed.sky_view_factor(z, (0.0, 1.0, 0.0, 41.0, 0.0, -1.0), kind="isotropic", azimuths=64, max_distance=8.0, curvature=False)
+    f = functions.sky_view_factor(z, (0.0, 1.0, 0.0, 41.0, 0.0, -1.0), kind="isotropic", azimuths=64, max_distance=8.0, curvature=False)
     assert abs(f[20, 20] - (1 + np.cos(np.radians(slope))) / 2) < 2e-3
 
 
@@ -31,8 +31,8 @@ def test_open_slope(slope, turn):
 def test_against_the_integral(seed):
     z = np.random.default_rng(seed).normal(0, 0.6, (15, 15)).cumsum(0).cumsum(1) / 2
     gt, k = (0.0, 1.0, 0.0, 15.0, 0.0, -1.0), 12
-    f = viewshed.sky_view_factor(z, gt, kind="isotropic", azimuths=k, curvature=False)
-    hs = [np.radians(viewshed.horizon_map(z, gt, 360.0 * i / k, curvature=False)) for i in range(k)]
+    f = functions.sky_view_factor(z, gt, kind="isotropic", azimuths=k, curvature=False)
+    hs = [np.radians(functions.horizon_map(z, gt, 360.0 * i / k, curvature=False)) for i in range(k)]
     for r in range(1, 14, 3):
         for c in range(1, 14, 3):
             gx, gy = (z[r, c + 1] - z[r, c - 1]) / 2, (z[r - 1, c] - z[r + 1, c]) / 2

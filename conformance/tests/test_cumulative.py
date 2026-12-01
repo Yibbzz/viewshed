@@ -38,11 +38,17 @@ def _bilinear():
     return [_limited(j, k) for k, j in enumerate(jobs)]
 
 
+def _seen(job):
+    from conformance import functions
+    return functions.viewshed(job.dem, job.gt, job.observer, job.observer_height, job.target_height, job.max_distance,
+                              surface="rviewshed", **job.curve_kwargs())
+
+
 def _counts(job, surface):
-    import viewshed
+    from conformance import functions
     x, y = job.observer
     # the observer twice: counts add up
-    return viewshed.cumulative(job.dem, job.gt, [(x, y, job.observer_height)] * 2,
+    return functions.cumulative(job.dem, job.gt, [(x, y, job.observer_height)] * 2,
                                target_height=job.target_height, max_distance=job.max_distance,
                                surface=surface, **job.curve_kwargs())
 
@@ -68,12 +74,12 @@ def test_bilinear_windows_equal_the_oracle(job, mode, monkeypatch):
 
 @pytest.mark.parametrize("job", [_limited(j, k) for k, j in enumerate(
     [*sweep_jobs.random_jobs(40, seed=9), *bilinear_jobs.near_lattice_jobs()])])
-def test_rviewshed_windows_equal_the_oracle(job):
+def test_rviewshed_with_a_distance_equals_the_oracle(job):
     try:
         theirs = orv.viewshed(job.dem, job.gt, job.observer, job.observer_height,
                               job.target_height, job.max_distance, **job.curve_kwargs())
     except ValueError:
         with pytest.raises(ValueError):
-            _counts(job, "rviewshed")
+            _seen(job)
         return
-    assert (_counts(job, "rviewshed") == 2 * theirs.astype(np.uint32)).all()
+    assert (_seen(job) == theirs).all()

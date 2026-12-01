@@ -3,7 +3,8 @@
 //!        <curvature 0|1> <refraction> <earth_radius> (az <azimuth> | vec <dx> <dy>)
 //! az: writes angles in degrees; vec: writes the horizon rise Hs. Prints the time in seconds.
 use std::{env, fs, time::Instant};
-use viewshed::{horizon_map, horizon_rise_vec, Grid, HorizonOptions};
+use viewshed::internal::{horizon_map, horizon_rise_vec, HorizonOptions};
+use viewshed::{Grid};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

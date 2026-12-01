@@ -8,9 +8,11 @@ import viewshed
 
 def farm_ztv(dem, transform, turbines, hub=90.0, tip=150.0, eye=2.0, max_distance=None):
     """(tips, hubs): per cell, how many of the turbines' tips and hubs an eye there sees."""
+    terrain = viewshed.Terrain(dem, transform)
+
     def count(height):
-        return viewshed.ztv(dem, transform, [(x, y, height) for x, y in turbines],
-                            observer_height=eye, max_distance=max_distance)
+        return terrain.ztv([(x, y, height) for x, y in turbines],
+                           observer_height=eye, max_distance=max_distance)
     return count(tip), count(hub)
 
 

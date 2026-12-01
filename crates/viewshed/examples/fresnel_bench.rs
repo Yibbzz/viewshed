@@ -1,5 +1,6 @@
 use std::time::Instant;
-use viewshed::{fresnel_clearance, fresnel_stats, intervisible, Grid, LosOptions, Point};
+use viewshed::internal::{fresnel_clearance, fresnel_stats, intervisible, LosOptions, Point};
+use viewshed::{Grid};
 fn main() {
     let n = 2001usize;
     let mut s: u64 = 7;

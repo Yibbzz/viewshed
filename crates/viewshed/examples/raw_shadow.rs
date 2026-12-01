@@ -3,7 +3,8 @@
 //!        <curvature 0|1> <refraction> <earth_radius> (angles <azimuth> <elevation> | vec <dx> <dy> <dz>)
 //! Prints the computation time in seconds and the sun vector used on stdout.
 use std::{env, fs, time::Instant};
-use viewshed::{shadow, shadow_vec, Grid, ShadowOptions, Sun};
+use viewshed::internal::{shadow, shadow_vec, ShadowOptions};
+use viewshed::{Grid, Sun};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

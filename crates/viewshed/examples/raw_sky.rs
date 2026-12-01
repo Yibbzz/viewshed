@@ -3,7 +3,8 @@
 //!        [target_h curvature(0/1) refraction earth_radius]   (sky view factor only)
 //! RAW_SKY_MAX_DISTANCE: the distance cut.
 use std::{env, fs};
-use viewshed::{openness, sky_view_factor, Grid, Openness, OpennessOptions, SkyOptions, SkyViewFactor};
+use viewshed::internal::{openness, sky_view_factor, OpennessOptions, SkyOptions};
+use viewshed::{Grid, Openness, SkyViewFactor};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

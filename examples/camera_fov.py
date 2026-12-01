@@ -12,8 +12,8 @@ def camera_view(dem, transform, position, mast, heading, pitch, hfov, vfov, near
 
     The field of view is the range of azimuths and elevations hfov and vfov wide: the frame of a
     real lens bulges slightly from it away from the centre, most for wide or steep views."""
-    return viewshed.viewshed(
-        dem, transform, position, observer_height=mast, surface="bilinear",
+    return viewshed.Terrain(dem, transform).viewshed(
+        position, height=mast,
         min_distance=near, max_distance=far,
         azimuth=(heading - hfov / 2, heading + hfov / 2),
         elevation=(max(pitch - vfov / 2, -90.0), min(pitch + vfov / 2, 90.0)))

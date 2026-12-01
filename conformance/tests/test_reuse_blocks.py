@@ -6,7 +6,7 @@ from fractions import Fraction as F
 
 import numpy as np
 import pytest
-import viewshed
+from conformance import functions
 
 from conformance import oracle_numba as nb
 
@@ -48,7 +48,7 @@ def test_previous_blocker_beside_the_sightline(mode, mirror, monkeypatch):
         if mirror:                                        # the same thing along a row: transposed
             z, gt, obs = z.T.copy(), (y0, -res, 0.0, x0, 0.0, res), (obs[1], obs[0])
         want = nb.viewshed(z, gt, obs, 0.0, 0.0, None, curvature=False, clearance=False)[0]
-        got = viewshed.viewshed(z, gt, obs, observer_height=0.0, target_height=0.0, curvature=False, surface="bilinear")
+        got = functions.viewshed(z, gt, obs, observer_height=0.0, target_height=0.0, curvature=False, surface="bilinear")
         assert np.array_equal(got, want), (gt, obs, np.argwhere(got != want))
 
 
@@ -65,7 +65,7 @@ def test_the_hidden_cell_in_rationals():
         at = lambda i, j: F(float(z[min(max(i, 0), R - 1), min(max(j, 0), 9)]))
         return (at(b, a) * (1 - p) + at(b, a + 1) * p) * (1 - q) + (at(b + 1, a) * (1 - p) + at(b + 1, a + 1) * p) * q
 
-    eye, seen = ground(u, v), viewshed.viewshed(z, gt, (x, y), observer_height=0.0, target_height=0.0, curvature=False, surface="bilinear")
+    eye, seen = ground(u, v), functions.viewshed(z, gt, (x, y), observer_height=0.0, target_height=0.0, curvature=False, surface="bilinear")
     top = F(float(z[7, c]))
     gaps = [eye + t * (top - eye) - ground(u + t * (c - u), v + t * (7 - v)) for t in (F(k, 997) for k in range(1, 997))]
     if min(gaps) >= 0:                                    # (the surface's definition: touching doesn't block)
@@ -91,5 +91,5 @@ def test_patch_skipped_beside_the_sightline(mode, mirror, monkeypatch):
         if mirror:
             z, gt, obs = z.T.copy(), (y0, -res, 0.0, x0, 0.0, res), (obs[1], obs[0])
         want = nb.viewshed(z, gt, obs, 1.0, 1.0, None, curvature=False, clearance=False)[0]
-        got = viewshed.viewshed(z, gt, obs, observer_height=1.0, target_height=1.0, curvature=False, surface="bilinear")
+        got = functions.viewshed(z, gt, obs, observer_height=1.0, target_height=1.0, curvature=False, surface="bilinear")
         assert np.array_equal(got, want), (gt, obs, np.argwhere(got != want))

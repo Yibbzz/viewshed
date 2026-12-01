@@ -2,7 +2,7 @@
 other side's, whichever that is, in every function, so nothing depends on how the raster is stored."""
 import numpy as np
 import pytest
-import viewshed
+from conformance import functions
 
 from conformance import fresnel_oracle as fo, oracle, oracle_numba as nb
 
@@ -25,12 +25,12 @@ def test_a_wall_blocks_in_every_function(side):
     for t, gt, at, back in turned(z):
         t, (a, b) = t.copy(), (at(3, 2), at(9, 2))
         east = np.degrees(np.arctan2(b[0] - a[0], b[1] - a[1])) % 360
-        assert not back(viewshed.viewshed(t, gt, a, observer_height=0.5, surface="bilinear", curvature=False))[2, 9]
-        assert not back(viewshed.reverse_viewshed(t, gt, b, observer_height=0.5, surface="bilinear", curvature=False))[2, 3]
-        assert not viewshed.intervisible(t, gt, (*a, 0.5), (*b, 0.0), curvature=False)
-        assert viewshed.fresnel_clearance(t, gt, (*a, 0.5), (*b, 0.1), 1e9, curvature=False) < 0
-        assert abs(back(viewshed.horizon_map(t, gt, east, curvature=False))[2, 3] - 45) < 1e-6
-        assert not back(viewshed.shadow(t, gt, azimuth=east, elevation=20.0, curvature=False))[2, 3]
+        assert not back(functions.viewshed(t, gt, a, observer_height=0.5, surface="bilinear", curvature=False))[2, 9]
+        assert not back(functions.reverse_viewshed(t, gt, b, observer_height=0.5, surface="bilinear", curvature=False))[2, 3]
+        assert not functions.intervisible(t, gt, (*a, 0.5), (*b, 0.0), curvature=False)
+        assert functions.fresnel_clearance(t, gt, (*a, 0.5), (*b, 0.1), 1e9, curvature=False) < 0
+        assert abs(back(functions.horizon_map(t, gt, east, curvature=False))[2, 3] - 45) < 1e-6
+        assert not back(functions.shadow(t, gt, azimuth=east, elevation=20.0, curvature=False))[2, 3]
 
 
 @pytest.mark.parametrize("seed", range(40))
@@ -58,13 +58,13 @@ def test_random_holes(seed, mode, monkeypatch):
                 want = nb.viewshed(t, gt, p, oh, th, None, clearance=False, **curv)[0]
             except ValueError:
                 with pytest.raises(ValueError):
-                    viewshed.viewshed(t, gt, p, observer_height=oh, target_height=th, surface="bilinear", **curv)
+                    functions.viewshed(t, gt, p, observer_height=oh, target_height=th, surface="bilinear", **curv)
                 break
-            got = viewshed.viewshed(t, gt, p, observer_height=oh, target_height=th, surface="bilinear", **curv)
+            got = functions.viewshed(t, gt, p, observer_height=oh, target_height=th, surface="bilinear", **curv)
             assert np.array_equal(got, want), (seed, (u, v), np.argwhere(got != want).tolist())
             for d in (2.5, 5.0):
-                part = viewshed.cumulative(t, gt, [(*p, oh)], target_height=th, max_distance=d, surface="bilinear", **curv)
-                assert np.array_equal(part == 1, viewshed.viewshed(t, gt, p, observer_height=oh, target_height=th, max_distance=d, surface="bilinear", **curv))
+                part = functions.cumulative(t, gt, [(*p, oh)], target_height=th, max_distance=d, surface="bilinear", **curv)
+                assert np.array_equal(part == 1, functions.viewshed(t, gt, p, observer_height=oh, target_height=th, max_distance=d, surface="bilinear", **curv))
             # stored another way round, the same answer (up to the rounding of p)
             if u == c and v == r:
                 first = back(got) if first is None else first
@@ -86,9 +86,9 @@ def test_links_along_lines(seed):
                 want = oracle.line_of_sight(t, gt, a, b, curvature=True, earth_radius=60.0)
             except ValueError:
                 with pytest.raises(ValueError):
-                    viewshed.intervisible(t, gt, a, b, earth_radius=60.0)
+                    functions.intervisible(t, gt, a, b, earth_radius=60.0)
                 continue
-            assert viewshed.intervisible(t, gt, a, b, earth_radius=60.0) == want, (seed, a, b)
+            assert functions.intervisible(t, gt, a, b, earth_radius=60.0) == want, (seed, a, b)
             rho = fo.fresnel_clearance(t, gt, a, b, 1e9, curvature=True, earth_radius=60.0)[2]
-            got = viewshed.fresnel_clearance(t, gt, a, b, 1e9, earth_radius=60.0)
+            got = functions.fresnel_clearance(t, gt, a, b, 1e9, earth_radius=60.0)
             assert got == rho or abs(got - rho) <= 1e-9 + 1e-12 * abs(rho), (seed, a, b, got, rho)

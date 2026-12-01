@@ -1,30 +1,25 @@
-//! Fast, exact line-of-sight viewsheds.
+//! Exact line of sight on terrain: viewsheds, shadows, horizons, sky view and radio links.
 //!
-//! # Surface models
+//! [`Terrain`] is a raster of heights and the earth it lies on; everything it answers is exact on
+//! the bilinear surface between cell centres, with the observer at its exact point: every float
+//! decision certified by rigorous rounding-error bounds, ties settled in exact rational arithmetic.
 //!
-//! [`Surface::RViewshed`] (the default) is the model GRASS `r.viewshed` uses,
-//! computed by a radial sweep in O(n log n) and spread over all cores (Rayon).
-//! The observer is snapped to the centre of its cell, and the eye is that
-//! cell's height plus `observer_height`. Every closer cell is reduced to three
-//! samples: its centre, and the two corners that bound it as seen from the
-//! observer, with corner heights averaged from the four cells meeting there.
-//! A target cell (centre + `target_height`) is hidden when a strictly closer
-//! cell's gradient, interpolated in angle at the target's direction, is
-//! strictly steeper. The result matches GRASS 8.4 cell for cell.
-//!
-//! [`Surface::Bilinear`] is exact line of sight on the bilinear surface between
-//! cell centres, observer at its exact point: every float segment certified by
-//! rigorous rounding-error bounds, ties settled in exact rational arithmetic.
+//! [`rviewshed`] is the other model, the one GRASS `r.viewshed` uses, computed by a radial sweep
+//! in O(n log n). The observer is snapped to the centre of its cell, and the eye is that cell's
+//! height plus `observer_height`. Every closer cell is reduced to three samples: its centre, and
+//! the two corners that bound it as seen from the observer, with corner heights averaged from the
+//! four cells meeting there. A target cell (centre + `target_height`) is hidden when a strictly
+//! closer cell's gradient, interpolated in angle at the target's direction, is strictly steeper.
+//! The result matches GRASS 8.4 cell for cell.
 //!
 //! No-data cells (NaN) never block a view and are never visible.
 //!
 //! ```
-//! use viewshed::{viewshed, Grid, Options};
+//! use viewshed::{Observer, Terrain};
 //!
 //! // 5 x 5 flat raster, 1 m cells, top-left corner at (0, 5)
-//! let z = vec![10.0; 25];
-//! let grid = Grid::new(&z, 5, 5, [0.0, 1.0, 0.0, 5.0, 0.0, -1.0]).unwrap();
-//! let seen = viewshed(&grid, 2.5, 2.5, &Options::default()).unwrap();
+//! let terrain = Terrain::new(&[10.0; 25], 5, 5, [0.0, 1.0, 0.0, 5.0, 0.0, -1.0]).unwrap();
+//! let seen = terrain.viewshed(Observer::at(2.5, 2.5)).run().unwrap();
 //! assert!(seen.iter().all(|&v| v));
 //! ```
 
@@ -44,21 +39,43 @@ mod sweep;
 mod terrain;
 mod ztv;
 
-pub use fresnel::{fresnel_clearance, Clearance, SPEED_OF_LIGHT};
-#[doc(hidden)]
-pub use fresnel::fresnel_stats;
-pub use horizon::{horizon_map, HorizonOptions};
-#[doc(hidden)]
-pub use horizon::horizon_rise_vec;
-pub use los::{intervisible, LosOptions, Point};
-pub use multi::{cumulative, cumulative_with_progress, visibility_index, visibility_index_with_progress};
-pub use shadow::{shadow, ShadowOptions, Sun};
-pub use sky::{openness, sky_view_factor, Openness, OpennessOptions, SkyOptions, SkyViewFactor};
-#[doc(hidden)]
-pub use shadow::shadow_vec;
-pub use sunpos::{sun_hours, sun_hours_between, sun_position, sun_samples, SunPosition};
+pub use fresnel::{Clearance, SPEED_OF_LIGHT};
+pub use shadow::Sun;
+pub use sky::{Openness, SkyViewFactor};
+pub use sunpos::{sun_position, sun_samples, SunPosition};
 pub use terrain::{Earth, Mode, Observer, Progress, Range, Terrain, Viewshed};
-pub use ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
+
+pub(crate) use fresnel::fresnel_clearance;
+pub(crate) use horizon::{horizon_map, HorizonOptions};
+pub(crate) use los::{intervisible, LosOptions, Point};
+#[cfg(test)]
+pub(crate) use multi::cumulative;
+pub(crate) use multi::{cumulative_with_progress, visibility_index_with_progress};
+pub(crate) use shadow::{shadow, ShadowOptions};
+pub(crate) use sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
+pub(crate) use sunpos::sun_hours;
+pub(crate) use ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
+
+/// What [`Terrain`] is made of, for this repository's own tests and benchmarks: no stability promised.
+#[doc(hidden)]
+pub mod internal {
+    pub use crate::fresnel::{fresnel_clearance, fresnel_stats};
+    pub use crate::horizon::{horizon_map, horizon_rise_vec, HorizonOptions};
+    pub use crate::los::{intervisible, LosOptions, Point};
+    pub use crate::multi::{cumulative, cumulative_with_progress, visibility_index, visibility_index_with_progress};
+    pub use crate::shadow::{shadow, shadow_vec, ShadowOptions};
+    pub use crate::sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
+    pub use crate::sunpos::{sun_hours, sun_hours_between};
+    pub use crate::ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
+    use crate::{Error, Grid, Options};
+
+    pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+        crate::viewshed(grid, x, y, opts)
+    }
+    pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+        crate::reverse_viewshed(grid, x, y, opts)
+    }
+}
 
 /// Something went wrong before any visibility was computed.
 #[derive(Debug, Clone, PartialEq)]
@@ -331,41 +348,10 @@ impl Options {
     }
 }
 
-const STEPS_PER_CELL: f64 = 4.0;
-const EPS: f64 = 1e-9;
-
-/// True if nothing on the surface rises above the line from `eye` to `target` (flat earth).
-///
-/// Sampled (4 points per cell, with a tolerance), so it can miss a thin blocker or
-/// report a grazing one; [`intervisible`] is exact, takes heights above the ground,
-/// handles curvature and many pairs at once.
-#[deprecated(since = "0.4.0", note = "sampled, not exact: use `intervisible`")]
-pub fn line_of_sight(grid: &Grid, eye: [f64; 3], target: [f64; 3]) -> bool {
-    line_of_sight_curved(grid, eye, target, 0.0)
-}
-
-/// As `line_of_sight`, with the surface lowered by `d * d * drop` at horizontal
-/// distance d from the eye (`target[2]` must already include its own drop).
-fn line_of_sight_curved(grid: &Grid, eye: [f64; 3], target: [f64; 3], drop: f64) -> bool {
-    let (dx, dy) = (target[0] - eye[0], target[1] - eye[1]);
-    let horiz = (dx * dx + dy * dy).sqrt();
-    let n = (horiz / grid.res() * STEPS_PER_CELL).ceil() as usize;
-    for i in 1..n {
-        let t = i as f64 / n as f64;
-        let line_z = eye[2] + t * (target[2] - eye[2]);
-        let d = t * horiz;
-        let surface = grid.height(eye[0] + t * dx, eye[1] + t * dy) - d * d * drop;
-        if surface > line_z + EPS * (1.0 + line_z.abs()) {
-            return false; // NaN surface compares false: no-data never blocks
-        }
-    }
-    true
-}
-
 /// Visibility of every cell from the observer at map position (x, y).
 ///
 /// Returns one `bool` per cell, row-major, same shape as the grid.
-pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
     check_options(opts)?;
     match opts.surface {
         Surface::RViewshed => sweep::viewshed(grid, x, y, opts),
@@ -409,6 +395,12 @@ pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Re
     }
 }
 
+/// The r.viewshed model: which cells GRASS `r.viewshed` says `(x, y)` sees, cell for cell.
+/// `opts.surface` is ignored. For exact line of sight, use [`Terrain::viewshed`].
+pub fn rviewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+    viewshed(grid, x, y, &Options { surface: Surface::RViewshed, ..opts.clone() })
+}
+
 /// Reverse viewshed: from which cells can the target at map position (x, y) be seen?
 ///
 /// `opts.target_height` is the target's height above the surface at (x, y) (a mast
@@ -432,7 +424,7 @@ pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Re
 /// observer's place (outside the raster, or no height data under it). The limits
 /// `min_distance`, `azimuth` and `elevation` describe an observer's field of view and
 /// aren't supported here: setting one is [`Error::LimitsNotSupported`].
-pub fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
+pub(crate) fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
     check_options(opts)?;
     if limits::any(opts) {
         return Err(Error::LimitsNotSupported);

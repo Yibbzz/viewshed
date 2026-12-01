@@ -6,7 +6,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use viewshed::{cumulative, viewshed, Grid, Options, Point, Surface};
+use viewshed::internal::{cumulative, viewshed, Point};
+use viewshed::{Grid, Options, Surface};
 
 struct Counting;
 

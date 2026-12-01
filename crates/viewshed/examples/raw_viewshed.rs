@@ -4,7 +4,8 @@
 //!        [curvature 0|1] [refraction] [earth_radius]   (curvature is off unless given)
 //! Prints the computation time in seconds (excluding file I/O) on stdout.
 use std::{env, fs, time::Instant};
-use viewshed::{viewshed, Grid, Options, Surface};
+use viewshed::internal::{viewshed};
+use viewshed::{Grid, Options, Surface};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

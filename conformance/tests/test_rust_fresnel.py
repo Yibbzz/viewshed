@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from conformance import functions
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -72,10 +73,10 @@ def test_fresnel_equals_exact_oracle(scene, path):
             _, _, want = fo.fresnel_clearance(z, gt, a, b, freq, **kw)
         except ValueError:
             with pytest.raises(ValueError):
-                viewshed.fresnel_clearance(z, gt, a, b, freq, **kw)
+                functions.fresnel_clearance(z, gt, a, b, freq, **kw)
             continue
         for p, q in ((a, b), (b, a)):
-            got, t = viewshed.fresnel_clearance(z, gt, p, q, freq, return_position=True, **kw)
+            got, t = functions.fresnel_clearance(z, gt, p, q, freq, return_position=True, **kw)
             if math.isinf(want):
                 assert got == want and math.isnan(t), (p, q, got)
                 continue
@@ -102,7 +103,7 @@ def test_fresnel_random_walk_links():
             continue
         freq = float([1e8, 2.4e9, 6e9][k % 3])
         _, _, want = fo.fresnel_clearance(z, gt, a, b, freq, curvature=True)
-        got = viewshed.fresnel_clearance(z, gt, a, b, freq)
+        got = functions.fresnel_clearance(z, gt, a, b, freq)
         assert abs(got - want) <= tol(want), (k, got, want)
         worst = max(worst, abs(got - want) / tol(want))
     assert worst <= 1.0
@@ -111,12 +112,12 @@ def test_fresnel_random_walk_links():
 def test_fresnel_flat_closed_form_and_batch():
     z = np.zeros((20, 120))
     gt = (0.0, 10.0, 0.0, 200.0, 0.0, -10.0)
-    got, t = viewshed.fresnel_clearance(z, gt, (15.0, 105.0, 10.0), (1015.0, 105.0, 10.0), 1e9,
+    got, t = functions.fresnel_clearance(z, gt, (15.0, 105.0, 10.0), (1015.0, 105.0, 10.0), 1e9,
                                         curvature=False, return_position=True)
     want = 2 * 10 / math.sqrt(299792458.0 / 1e9 * 1000)
     assert abs(got - want) <= tol(want) and abs(t - 0.5) < 1e-6
     a = np.array([[15.0, 105.0, 10.0], [15.0, 55.0, 5.0]])
-    batch = viewshed.fresnel_clearance(z, gt, a, (1015.0, 105.0, 10.0), 1e9, curvature=False)
+    batch = functions.fresnel_clearance(z, gt, a, (1015.0, 105.0, 10.0), 1e9, curvature=False)
     assert batch.shape == (2,) and abs(batch[0] - want) <= tol(want)
 
 
@@ -124,10 +125,10 @@ def test_fresnel_errors():
     z = np.zeros((10, 10))
     gt = (0.0, 1.0, 0.0, 10.0, 0.0, -1.0)
     with pytest.raises(ValueError, match="frequency"):
-        viewshed.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (5.5, 5.5, 1.0), 0.0)
+        functions.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (5.5, 5.5, 1.0), 0.0)
     with pytest.raises(ValueError, match="> 0"):
-        viewshed.fresnel_clearance(z, gt, (1.5, 1.5, 0.0), (5.5, 5.5, 1.0), 1e9)
+        functions.fresnel_clearance(z, gt, (1.5, 1.5, 0.0), (5.5, 5.5, 1.0), 1e9)
     with pytest.raises(ValueError, match="coincide"):
-        viewshed.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (1.5, 1.5, 2.0), 1e9)
+        functions.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (1.5, 1.5, 2.0), 1e9)
     with pytest.raises(ValueError, match="outside"):
-        viewshed.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (50.5, 5.5, 1.0), 1e9)
+        functions.fresnel_clearance(z, gt, (1.5, 1.5, 1.0), (50.5, 5.5, 1.0), 1e9)

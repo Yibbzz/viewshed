@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-import viewshed
+import functions
 from viewshed import io
 
 rasterio = pytest.importorskip("rasterio")
@@ -31,7 +31,7 @@ def test_round_trip_and_nodata(tmp_path, z):
     want[3, 4] = np.nan
     np.testing.assert_array_equal(d.z, want)
     assert d.z.dtype == np.float64 and d.transform == GT and d.crs.to_epsg() == 32633
-    seen = viewshed.viewshed(d.z, d.transform, (5e5 + 11, 4e6 - 9), surface="bilinear")
+    seen = functions.viewshed(d.z, d.transform, (5e5 + 11, 4e6 - 9), surface="bilinear")
     io.write_raster(tmp_path / "b.tif", seen, d, compress="deflate")
     with rasterio.open(tmp_path / "b.tif") as src:
         assert src.dtypes == ("uint8",) and src.nodata is None and src.crs.to_epsg() == 32633

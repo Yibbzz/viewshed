@@ -6,7 +6,7 @@ from fractions import Fraction as F
 
 import numpy as np
 import pytest
-import viewshed
+from conformance import functions
 
 from conformance import fresnel_oracle as fo
 
@@ -14,7 +14,7 @@ from conformance import fresnel_oracle as fo
 def check(z, gt, a, b, f=1e9, seconds=20):
     for p, q in ((a, b), (b, a)):
         t0 = time.time()
-        got = viewshed.fresnel_clearance(z, gt, p, q, f, curvature=False)
+        got = functions.fresnel_clearance(z, gt, p, q, f, curvature=False)
         assert time.time() - t0 < seconds
         want = fo.fresnel_clearance(z, gt, a, b, f)[2]
         assert got == want or abs(got - want) <= 1e-9 + 1e-12 * abs(want), (a, b, got, want)
@@ -84,7 +84,7 @@ def test_short_links_far_out(length):
 @pytest.mark.parametrize("ha,hb,d", [(1e-3, 1e3, 100), (1e-9, 1e3, 100), (1e-20, 1e3, 100), (1e-30, 1e4, 1), (1e-40, 1e6, 100)])
 def test_roots_next_to_an_end(ha, hb, d):
     # over flat ground the worst ratio is 2 sqrt(ha hb / (lambda d))
-    got = viewshed.fresnel_clearance(np.zeros((4, 120)), (0.0, 1.0, 0.0, 4.0, 0.0, -1.0),
+    got = functions.fresnel_clearance(np.zeros((4, 120)), (0.0, 1.0, 0.0, 4.0, 0.0, -1.0),
                                      (1.5, 2.2, ha), (1.5 + d, 2.2, hb), 8e10, curvature=False)
     want = 2 * math.sqrt(ha * hb / (299792458 / 8e10 * d))
     assert abs(got - want) <= 1e-9 + 1e-12 * want, (got, want)
@@ -93,7 +93,7 @@ def test_roots_next_to_an_end(ha, hb, d):
 def test_huge_wall():
     z = np.zeros((4, 12))
     z[:, 6] = 1e307
-    got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
+    got = functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
     assert got < -1e306
 
 
@@ -103,7 +103,7 @@ def test_huge_walls_never_look_clear(wall):
     z = np.zeros((12, 30))
     z[:, 14] = wall
     a, b = (1.7, 6.1, 3.0), (27.2, 5.2, 3.0)
-    got = viewshed.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
+    got = functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
     assert got < -wall / 1e3
 
 
@@ -142,4 +142,4 @@ def test_intervisible_end_beside_a_wall():
     gt = (0.1, res, 0.0, 4000000.1, 0.0, -res)
     a, b = (333313.26666736236, 3999998.331594243, 0.05), (333303.5999991166, 3999999.2639281666, 0.49351068894247624)
     want = oracle.line_of_sight(z, gt, a, b, curvature=False)
-    assert viewshed.intervisible(z, gt, a, b, curvature=False) == (want[0] if isinstance(want, tuple) else want)
+    assert functions.intervisible(z, gt, a, b, curvature=False) == (want[0] if isinstance(want, tuple) else want)

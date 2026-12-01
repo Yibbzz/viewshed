@@ -1,6 +1,7 @@
 """viewshed.Terrain: exact answers are the functions'; the fast mode has the same targets and errors."""
 import numpy as np
 import pytest
+from recorded import f, thin
 import viewshed
 
 
@@ -27,8 +28,8 @@ def test_exact_is_the_function(kw, curvature):
     z, gt = hills(60, 75, 1, 0.02), grid(60, 75)
     z[30, 30:33] = z[31, 30:33] = 0.0
     t = viewshed.Terrain(z, gt, curvature=curvature, earth_radius=5e4)
-    want = viewshed.viewshed(z, gt, (31.2, 29.3), observer_height=3.0, surface="bilinear", curvature=curvature, earth_radius=5e4, **kw)
-    assert np.array_equal(t.viewshed((31.2, 29.3), height=3.0, **kw), want)
+    want = f.viewshed(z, gt, (31.2, 29.3), observer_height=3.0, surface="bilinear", curvature=curvature, earth_radius=5e4, **kw)
+    assert np.array_equal(thin(t.viewshed((31.2, 29.3), height=3.0, **kw)), want)
 
 
 @pytest.mark.parametrize("kw", OPTIONS)

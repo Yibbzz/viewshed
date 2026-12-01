@@ -119,7 +119,7 @@ class ReferencePy(Adapter):
 
 class PythonBindings(Adapter):
     name = "viewshed-py"
-    notes = "the Python package (Rust core via PyO3), default r.viewshed model"
+    notes = "the Python package (Rust core via PyO3), r.viewshed model"
 
     def available(self):
         try:
@@ -131,7 +131,7 @@ class PythonBindings(Adapter):
             return False
 
     def run(self, job):
-        return _import_viewshed().viewshed(
+        return _import_viewshed().rviewshed(
             job.dem, job.gt, job.observer, job.observer_height, job.target_height,
             job.max_distance, **job.curve_kwargs())
 

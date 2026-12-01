@@ -92,9 +92,9 @@ ids = lambda j: f"job{j[0]}"  # noqa: E731
 
 
 def rust(job, surface, **over):
-    import viewshed
+    from conformance import functions
     _, z, gt, obs, oh, th, md, curve, lim = job
-    return viewshed.viewshed(z, gt, obs, oh, th, md, surface=surface,
+    return functions.viewshed(z, gt, obs, oh, th, md, surface=surface,
                              **dict(dict(refraction=0.13), **curve), **dict(lim, **over))
 
 
@@ -136,8 +136,8 @@ def flat(n, sy=-1, sx=1):
 def test_every_azimuth_on_flat_ground(surface, az, sx, sy, off):
     z, gt = flat(13, sy, sx)
     obs = (6.5 + off[0], 6.5 + off[1])
-    import viewshed
-    got = viewshed.viewshed(z, gt, obs, 2.0, azimuth=az, curvature=False, surface=surface)
+    from conformance import functions
+    got = functions.viewshed(z, gt, obs, 2.0, azimuth=az, curvature=False, surface=surface)
     want = (oracle.viewshed(z, gt, obs, 2.0, azimuth=az)[0] if surface == "bilinear"
             else orv.viewshed(z, gt, obs, 2.0, azimuth=az))
     assert (got == want).all(), np.argwhere(got != want)[:5].tolist()
@@ -152,7 +152,7 @@ def test_every_elevation_on_tied_terrain(surface, el, curve):
     """Every target is the eye's height, or exactly 45 degrees up or down from it, or one
     step off, at its own distance (a cone or a plane around the observer), on the axes and
     on 3-4-5 triangles; targets 100 units up, so nothing blocks them."""
-    import viewshed
+    from conformance import functions
     rr, cc = np.mgrid[0:15, 0:15] - 7
     d = np.sqrt(rr * rr + cc * cc)
     gt = (0.0, 1.0, 0.0, 15.0, 0.0, -1.0)
@@ -163,7 +163,7 @@ def test_every_elevation_on_tied_terrain(surface, el, curve):
             z = np.where((d == np.round(d)) | (d < 2), z, np.nan)  # exact ties, ground underfoot
             # the target is z + 100 - drop, the eye z[7, 7] + 100 = 100
             args = (z, gt, (7.5, 7.5), 100.0, 100.0)
-            got = viewshed.viewshed(*args, elevation=el, surface=surface, **curve)
+            got = functions.viewshed(*args, elevation=el, surface=surface, **curve)
             want = (oracle.viewshed(*args, elevation=el, **curve)[0] if surface == "bilinear"
                     else orv.viewshed(*args, elevation=el, **curve))
             assert (got == want).all(), (steep, step, np.argwhere(got != want)[:5].tolist())
@@ -242,7 +242,7 @@ def test_the_jobs_really_hit_the_limits():
 def test_large_raster_limits_only_filter(surface):
     """The crate's large-raster path (sectors without targets are skipped): the limited
     result is the unlimited one and the oracle's mask."""
-    import viewshed
+    from conformance import functions
     rng = np.random.default_rng(9)
     n = 257
     z = np.round(rng.normal(0, 1, (n, n)).cumsum(0).cumsum(1) * 0.05 + rng.normal(0, 1, (n, n)), 1)
@@ -251,7 +251,7 @@ def test_large_raster_limits_only_filter(surface):
     gt = (0.0, 1.0, 0.0, float(n), 0.0, -1.0)
     obs = (131.5, n - 121.5)
     kw = dict(curvature=True, refraction=0.13, earth_radius=1e5)
-    full = viewshed.viewshed(z, gt, obs, 20.0, surface=surface, **kw)
+    full = functions.viewshed(z, gt, obs, 20.0, surface=surface, **kw)
     assert 0.05 < full.mean() < 0.95
     drop = oracle.drop_factor(**kw)
     for lim in [dict(azimuth=(45, 30)), dict(azimuth=(200, 290), elevation=(-20, -1)),
@@ -261,34 +261,34 @@ def test_large_raster_limits_only_filter(surface):
             m = lo.bilinear_mask(z, gt, obs, oracle._ground_exact(z, gt, *obs), 20.0, 0.0, drop, **a)
         else:
             m = lo.rviewshed_mask(z, gt, 121, 131, 20.0, 0.0, drop, **a)
-        got = viewshed.viewshed(z, gt, obs, 20.0, surface=surface, **kw, **lim)
+        got = functions.viewshed(z, gt, obs, 20.0, surface=surface, **kw, **lim)
         assert (got == (full & m)).all() and got.any(), lim
 
 
 @needs_bindings
-@pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
+@pytest.mark.parametrize("surface", ["bilinear"])
 def test_cumulative_and_index_take_min_distance(surface):
-    import viewshed
+    from conformance import functions
     z, gt = flat(9)
     z[4, 2] = 3.0
     obs = [(1.5, 1.5), (4.5, 4.5), (7.5, 2.5)]
     kw = dict(min_distance=3.0, surface=surface, curvature=False)
-    want = sum(viewshed.viewshed(z, gt, o, **kw).astype(np.uint32) for o in obs)
-    assert (viewshed.cumulative(z, gt, obs, **kw) == want).all()
+    want = sum(functions.viewshed(z, gt, o, **kw).astype(np.uint32) for o in obs)
+    assert (functions.cumulative(z, gt, obs, **kw) == want).all()
     allobs = [(c + 0.5, 8.5 - r) for r in range(0, 9, 4) for c in range(0, 9, 4)]
-    want = viewshed.cumulative(z, gt, allobs, **kw) / 9
-    assert (viewshed.visibility_index(z, gt, stride=4, **kw) == want).all()
+    want = functions.cumulative(z, gt, allobs, **kw) / 9
+    assert (functions.visibility_index(z, gt, stride=4, **kw) == want).all()
 
 
-@pytest.mark.parametrize("surface", ["rviewshed", "bilinear"])
+@pytest.mark.parametrize("surface", ["bilinear"])
 @pytest.mark.parametrize("max_distance", [2.5, 6.0, 12.0])
 def test_windowed_sums_take_min_distance(surface, max_distance):
-    import viewshed
+    from conformance import functions
     z = np.random.default_rng(5).integers(0, 4, (40, 37)).astype(float)
     gt = (1e5, 1.0, 0.0, 4e6, 0.0, -1.0)
     obs = [(1e5 + 37 * a, 4e6 - 40 * b) for a, b in np.random.default_rng(6).uniform(0.001, 0.999, (25, 2))]
     obs += [(1e5 + 4.5, 4e6 - 8.5), (1e5 + 36.5, 4e6 - 39.5)]
     for lo in (0.5, 1.0, 2.0, 5.0, 20.0):
         kw = dict(min_distance=lo, max_distance=max_distance, surface=surface)
-        want = sum(viewshed.viewshed(z, gt, o, **kw).astype(np.uint32) for o in obs)
-        assert (viewshed.cumulative(z, gt, obs, **kw) == want).all()
+        want = sum(functions.viewshed(z, gt, o, **kw).astype(np.uint32) for o in obs)
+        assert (functions.cumulative(z, gt, obs, **kw) == want).all()

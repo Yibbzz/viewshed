@@ -6,7 +6,8 @@
 //!    or: raw_sun_hours sunpos   (reads "lat lon unix" lines on stdin, prints "az el el_true" with {:?})
 use std::io::BufRead;
 use std::{env, fs, time::Instant};
-use viewshed::{sun_hours, sun_hours_between, sun_position, sun_samples, Grid, ShadowOptions, Sun};
+use viewshed::internal::{sun_hours, sun_hours_between, ShadowOptions};
+use viewshed::{sun_position, sun_samples, Grid, Sun};
 
 fn main() {
     let a: Vec<String> = env::args().collect();

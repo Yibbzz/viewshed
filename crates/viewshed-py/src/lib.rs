@@ -13,18 +13,10 @@ use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use ::viewshed as vs;
-use vs::{Grid, HorizonOptions, LosOptions, Openness, OpennessOptions, Options, Point, ShadowOptions, SkyOptions, SkyViewFactor, Sun, Surface, ZtvMethod, ZtvOptions, ZtvTarget};
+use vs::{Grid, Openness, Options, SkyViewFactor, Sun, Surface};
 
 fn value_error(e: vs::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
-}
-
-fn surface(name: &str) -> PyResult<Surface> {
-    match name {
-        "rviewshed" => Ok(Surface::RViewshed),
-        "bilinear" => Ok(Surface::Bilinear),
-        _ => Err(PyValueError::new_err(format!("unknown surface {name:?}: use 'rviewshed' or 'bilinear'"))),
-    }
 }
 
 pyo3::create_exception!(viewshed, Cancelled, PyRuntimeError, "A progress callback returned False.");
@@ -94,9 +86,9 @@ fn run_with_progress<T: Send>(
 }
 
 /// Visible mask (bool, the DEM's shape) from one observer.
-#[pyfunction(name = "viewshed")]
+#[pyfunction(name = "rviewshed")]
 #[allow(clippy::too_many_arguments)]
-fn viewshed_py<'py>(
+fn rviewshed_py<'py>(
     py: Python<'py>,
     dem: PyReadonlyArray2<'py, f64>,
     transform: [f64; 6],
@@ -108,7 +100,6 @@ fn viewshed_py<'py>(
     curvature: bool,
     refraction: f64,
     earth_radius: f64,
-    surface_name: &str,
     min_distance: f64,
     azimuth: Option<(f64, f64)>,
     elevation: Option<(f64, f64)>,
@@ -120,42 +111,12 @@ fn viewshed_py<'py>(
         min_distance,
         azimuth,
         elevation,
-        surface: surface(surface_name)?,
+        surface: Surface::RViewshed,
         curvature,
         refraction,
         earth_radius,
     };
-    mask(py, dem, transform, x, y, &opts, vs::viewshed)
-}
-
-/// Cells (bool, the DEM's shape) from which the target at (x, y) is visible.
-#[pyfunction(name = "reverse_viewshed")]
-#[allow(clippy::too_many_arguments)]
-fn reverse_viewshed_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    x: f64,
-    y: f64,
-    observer_height: f64,
-    target_height: f64,
-    max_distance: Option<f64>,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-    surface_name: &str,
-) -> PyResult<Bound<'py, PyAny>> {
-    let opts = Options {
-        observer_height,
-        target_height,
-        max_distance,
-        surface: surface(surface_name)?,
-        curvature,
-        refraction,
-        earth_radius,
-        ..Options::default()
-    };
-    mask(py, dem, transform, x, y, &opts, vs::reverse_viewshed)
+    mask(py, dem, transform, x, y, &opts, vs::rviewshed)
 }
 
 type MaskFn = fn(&Grid, f64, f64, &Options) -> Result<Vec<bool>, vs::Error>;
@@ -180,94 +141,6 @@ fn mask<'py>(
     Ok(PyArray1::from_vec(py, seen).reshape([rows, cols])?.into_any())
 }
 
-/// For every cell, how many targets (x, y, height) are visible (uint32, the DEM's shape).
-#[pyfunction(name = "ztv")]
-#[allow(clippy::too_many_arguments)]
-fn ztv_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    targets: Vec<(f64, f64, f64)>,
-    observer_height: f64,
-    max_distance: Option<f64>,
-    method: &str,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let method = match method {
-        "forward" => ZtvMethod::Forward,
-        "reciprocal" => ZtvMethod::Reciprocal,
-        _ => return Err(PyValueError::new_err(format!("unknown method {method:?}: use 'forward' or 'reciprocal'"))),
-    };
-    let targets: Vec<ZtvTarget> = targets.into_iter().map(|(x, y, height)| ZtvTarget { x, y, height }).collect();
-    let opts = ZtvOptions { observer_height, max_distance, method, curvature, refraction, earth_radius };
-    let counts = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::ztv(&grid, &targets, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, counts).reshape([rows, cols])?.into_any())
-}
-
-/// Lit mask (bool, the DEM's shape) for a sun at (azimuth, elevation) degrees.
-#[pyfunction(name = "shadow")]
-#[allow(clippy::too_many_arguments)]
-fn shadow_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    azimuth: f64,
-    elevation: f64,
-    target_height: f64,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let sun = Sun { azimuth_deg: azimuth, elevation_deg: elevation };
-    let opts = ShadowOptions { target_height, curvature, refraction, earth_radius };
-    let lit = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::shadow(&grid, sun, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, lit).reshape([rows, cols])?.into_any())
-}
-
-/// Hours of direct sun per cell (float64, the DEM's shape; NaN on no-data) for sun
-/// positions (grid azimuth, elevation, weight in hours).
-#[pyfunction(name = "sun_hours")]
-#[allow(clippy::too_many_arguments)]
-fn sun_hours_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    positions: Vec<(f64, f64, f64)>,
-    target_height: f64,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let suns: Vec<(Sun, f64)> =
-        positions.into_iter().map(|(a, e, w)| (Sun { azimuth_deg: a, elevation_deg: e }, w)).collect();
-    let opts = ShadowOptions { target_height, curvature, refraction, earth_radius };
-    let hours = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::sun_hours(&grid, &suns, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, hours).reshape([rows, cols])?.into_any())
-}
-
 /// (azimuth from true north, apparent elevation, true elevation) in degrees.
 #[pyfunction(name = "sun_position")]
 fn sun_position_py(lat: f64, lon: f64, unix_seconds: f64) -> PyResult<(f64, f64, f64)> {
@@ -284,207 +157,6 @@ fn sun_samples_py(lat: f64, lon: f64, start: f64, end: f64, step: f64, convergen
 }
 
 type PyPair = ((f64, f64, f64), (f64, f64, f64));
-
-/// Intervisibility (bool per pair) of point pairs ((x, y, h), (x, y, h)), exact.
-#[pyfunction(name = "intervisible")]
-fn intervisible_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    pairs: Vec<PyPair>,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let pts: Vec<(Point, Point)> = pairs
-        .into_iter()
-        .map(|((ax, ay, ah), (bx, by, bh))| (Point { x: ax, y: ay, height: ah }, Point { x: bx, y: by, height: bh }))
-        .collect();
-    let opts = LosOptions { curvature, refraction, earth_radius };
-    let seen = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::intervisible(&grid, &pts, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, seen).into_any())
-}
-
-/// Fresnel clearance of point pairs: (worst ratio, t of the worst point) arrays.
-#[pyfunction(name = "fresnel_clearance")]
-#[allow(clippy::too_many_arguments)]
-fn fresnel_clearance_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    pairs: Vec<PyPair>,
-    frequency: f64,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let pts: Vec<(Point, Point)> = pairs
-        .into_iter()
-        .map(|((ax, ay, ah), (bx, by, bh))| (Point { x: ax, y: ay, height: ah }, Point { x: bx, y: by, height: bh }))
-        .collect();
-    let opts = LosOptions { curvature, refraction, earth_radius };
-    let out = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::fresnel_clearance(&grid, &pts, frequency, &opts)
-        })
-        .map_err(value_error)?;
-    let ratio: Vec<f64> = out.iter().map(|c| c.ratio).collect();
-    let t: Vec<f64> = out.iter().map(|c| c.t).collect();
-    Ok((PyArray1::from_vec(py, ratio).into_any(), PyArray1::from_vec(py, t).into_any()))
-}
-
-/// How many of the observers (x, y, eye height) see each cell (uint32, the DEM's shape).
-#[pyfunction(name = "cumulative")]
-#[allow(clippy::too_many_arguments)]
-fn cumulative_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    observers: Vec<(f64, f64, f64)>,
-    target_height: f64,
-    max_distance: Option<f64>,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-    surface_name: &str,
-    min_distance: f64,
-    progress: Option<Bound<'py, PyAny>>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let obs: Vec<Point> = observers.into_iter().map(|(x, y, height)| Point { x, y, height }).collect();
-    let opts = Options { target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
-    let counts = run_with_progress(py, progress, |report| {
-        let grid = Grid::new(z, rows, cols, transform)?;
-        vs::cumulative_with_progress(&grid, &obs, &opts, report)
-    })?;
-    Ok(PyArray1::from_vec(py, counts).reshape([rows, cols])?.into_any())
-}
-
-/// Fraction of the every-stride-th-cell observers that see each cell (float64; NaN on no-data),
-/// and the number of observers.
-#[pyfunction(name = "visibility_index")]
-#[allow(clippy::too_many_arguments)]
-fn visibility_index_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    stride: usize,
-    observer_height: f64,
-    target_height: f64,
-    max_distance: Option<f64>,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-    surface_name: &str,
-    min_distance: f64,
-    progress: Option<Bound<'py, PyAny>>,
-) -> PyResult<(Bound<'py, PyAny>, usize)> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let opts = Options { observer_height, target_height, max_distance, min_distance, surface: surface(surface_name)?, curvature, refraction, earth_radius, ..Options::default() };
-    let (frac, k) = run_with_progress(py, progress, |report| {
-        let grid = Grid::new(z, rows, cols, transform)?;
-        vs::visibility_index_with_progress(&grid, stride, &opts, report)
-    })?;
-    Ok((PyArray1::from_vec(py, frac).reshape([rows, cols])?.into_any(), k))
-}
-
-/// Horizon elevation angle (degrees, the DEM's shape) towards an azimuth: -90 with nothing
-/// ahead, NaN on no-data.
-#[pyfunction(name = "horizon_map")]
-#[allow(clippy::too_many_arguments)]
-fn horizon_map_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    azimuth: f64,
-    target_height: f64,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-    max_distance: Option<f64>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let opts = HorizonOptions { target_height, max_distance, curvature, refraction, earth_radius };
-    let h = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::horizon_map(&grid, azimuth, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, h).reshape([rows, cols])?.into_any())
-}
-
-/// Sky view factor from exact horizons (0..1; NaN on no-data).
-#[pyfunction(name = "sky_view_factor")]
-#[allow(clippy::too_many_arguments)]
-fn sky_view_factor_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    kind: &str,
-    azimuths: usize,
-    max_distance: Option<f64>,
-    target_height: f64,
-    curvature: bool,
-    refraction: f64,
-    earth_radius: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let kind = match kind {
-        "visible_sky" => SkyViewFactor::VisibleSky,
-        "isotropic" => SkyViewFactor::Isotropic,
-        _ => return Err(PyValueError::new_err(format!("unknown sky view factor {kind:?}: use 'visible_sky' or 'isotropic'"))),
-    };
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let opts = SkyOptions { azimuths, max_distance, target_height, curvature, refraction, earth_radius };
-    let out = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::sky_view_factor(&grid, kind, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, out).reshape([rows, cols])?.into_any())
-}
-
-/// Positive or negative terrain openness in degrees (NaN on no-data).
-#[pyfunction(name = "openness")]
-fn openness_py<'py>(
-    py: Python<'py>,
-    dem: PyReadonlyArray2<'py, f64>,
-    transform: [f64; 6],
-    kind: &str,
-    azimuths: usize,
-    max_distance: Option<f64>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let kind = match kind {
-        "positive" => Openness::Positive,
-        "negative" => Openness::Negative,
-        _ => return Err(PyValueError::new_err(format!("unknown openness {kind:?}: use 'positive' or 'negative'"))),
-    };
-    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
-    let z = dem.as_slice()?;
-    let opts = OpennessOptions { azimuths, max_distance };
-    let out = py
-        .detach(|| {
-            let grid = Grid::new(z, rows, cols, transform)?;
-            vs::openness(&grid, kind, &opts)
-        })
-        .map_err(value_error)?;
-    Ok(PyArray1::from_vec(py, out).reshape([rows, cols])?.into_any())
-}
 
 /// Terrain (the Python class `viewshed.Terrain` wraps it).
 #[pyclass(name = "Terrain", frozen)]
@@ -673,18 +345,7 @@ fn observer_pairs(pairs: Vec<PyPair>) -> Vec<(vs::Observer, vs::Observer)> {
 #[pymodule]
 fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTerrain>()?;
-    m.add_function(wrap_pyfunction!(viewshed_py, m)?)?;
-    m.add_function(wrap_pyfunction!(reverse_viewshed_py, m)?)?;
-    m.add_function(wrap_pyfunction!(ztv_py, m)?)?;
-    m.add_function(wrap_pyfunction!(cumulative_py, m)?)?;
-    m.add_function(wrap_pyfunction!(visibility_index_py, m)?)?;
-    m.add_function(wrap_pyfunction!(shadow_py, m)?)?;
-    m.add_function(wrap_pyfunction!(horizon_map_py, m)?)?;
-    m.add_function(wrap_pyfunction!(sky_view_factor_py, m)?)?;
-    m.add_function(wrap_pyfunction!(openness_py, m)?)?;
-    m.add_function(wrap_pyfunction!(intervisible_py, m)?)?;
-    m.add_function(wrap_pyfunction!(fresnel_clearance_py, m)?)?;
-    m.add_function(wrap_pyfunction!(sun_hours_py, m)?)?;
+    m.add_function(wrap_pyfunction!(rviewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_position_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_samples_py, m)?)?;
     m.add("Cancelled", m.py().get_type::<Cancelled>())?;

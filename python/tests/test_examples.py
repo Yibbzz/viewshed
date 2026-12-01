@@ -3,7 +3,7 @@ import runpy
 from pathlib import Path
 
 import numpy as np
-import viewshed
+import functions
 
 DIR = Path(__file__).parents[2] / "examples"
 
@@ -15,7 +15,7 @@ def test_wind_turbine_ztv():
     turbines = [(110.0, 130.0), (425.0, 375.0)]
     got = ex["farm_ztv"](dem, gt, turbines)
     for height, counts in zip((150.0, 90.0), got):
-        want = sum(viewshed.reverse_viewshed(dem, gt, t, target_height=height,
+        want = sum(functions.reverse_viewshed(dem, gt, t, target_height=height,
                                              observer_height=2.0).astype(int) for t in turbines)
         assert np.array_equal(counts, want)
     tips, hubs = ex["main"]()
