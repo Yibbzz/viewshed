@@ -6,7 +6,7 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 
 ## Status
 
-0.4.0 on PyPI and crates.io (0.4.0 adds horizon maps, exact point-to-point line of sight, cumulative viewsheds and a visibility index; see [CHANGELOG.md](CHANGELOG.md)). See [BRIEF.md](BRIEF.md) for the plan and [`conformance/`](conformance/) for how every result is checked.
+0.5.0 on PyPI and crates.io (0.5.0 adds sky view factor and openness, Fresnel clearance, field-of-view limits, progress and cancelling, raster files and cropped results, and fixes rare wrong results; see [CHANGELOG.md](CHANGELOG.md)). See [BRIEF.md](BRIEF.md) for the plan and [`conformance/`](conformance/) for how every result is checked.
 
 - **Exact, and checked.** The default surface model is GRASS `r.viewshed`'s, and results match GRASS 8.4 on every cell, with and without earth curvature and refraction. Two independent checkers back this up: an exact bilinear line-of-sight oracle (closed form, float decisions certified by rigorous rounding-error bounds, ties in rational arithmetic), and an r.viewshed-model oracle written from the method's description. The `"bilinear"` surface is exact line of sight on the bilinear surface and matches that oracle on every cell (see [Bilinear surface](#bilinear-surface)). Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
 - **Fast.** A radial sweep in Rust on all cores: a 1,000-cell radius (4 million cells) takes about 1 s and 100 MB on a 4-core laptop, against 8–9 s for `r.viewshed`.
@@ -121,7 +121,7 @@ ratio, t = viewshed.fresnel_clearance(dem, transform, a, b, frequency=2.4e9, ret
 
 The link ends are `(x, y, height above the surface)` in metres. The result is the minimum, along the link, of the vertical clearance between the sightline and the terrain divided by the first-zone radius `sqrt(lambda d1 d2 / D)`. A ratio of 1 means the whole first zone is clear, 0.6 is the usual planning target, 0 is grazing, and a negative ratio means the terrain blocks the line itself. `t` is the position of the worst point from `a` to `b`.
 
-The calculation is exact on the bilinear surface, including curvature and refraction, and is certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value. Links run in parallel. Random links of up to 6 km between 30 m masts on 2,001 × 2,001 windows take about 7–8 µs each on farmland and plains (Iowa and Kansas, 10 m) and 320 µs on mountains (Alps, 30 m), averaged over 17,000–19,000 links on 4 cores of an i5-8500T.
+The calculation is exact on the bilinear surface, including curvature and refraction, and is certified to within `1e-9 + 1e-12 |ratio|` of the exact rational-arithmetic value. Links run in parallel. Random links of up to 6 km between 30 m masts on 2,001 × 2,001 windows take about 7–8 µs each on farmland and plains (Iowa and Kansas, 10 m) and 360 µs on mountains (Alps, 30 m), averaged over 17,000–19,000 links on 4 cores of an i5-8500T.
 
 Cells may differ from square by a relative 1e-9 and are then treated as square, so compared with the true transform, errors can slightly exceed the tolerances given here.
 

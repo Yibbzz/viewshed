@@ -47,7 +47,7 @@ import numpy as np
 
 from . import _viewshed, reference
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = ["viewshed", "reverse_viewshed", "intervisible", "fresnel_clearance", "cumulative", "visibility_index", "ztv", "shadow", "horizon_map", "sky_view_factor", "openness", "sun_hours", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference"]
 
 MEAN_EARTH_RADIUS = _viewshed.MEAN_EARTH_RADIUS
