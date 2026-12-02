@@ -307,8 +307,9 @@ fn gap_and_error(cell: &Cell, p: &Patch, t: f64) -> (f64, f64, f64, f64) {
         + (z10.abs() * (1.0 - tc).abs() + z11.abs() * tc.abs()) * tr.abs();
     let dbc = (z01 - z00).abs() * (1.0 - tr).abs() + (z11 - z10).abs() * tr.abs();
     let dbr = (z10 - z00).abs() * (1.0 - tc).abs() + (z11 - z01).abs() * tc.abs();
-    let e3a = (z00 - z01 - z10 + z11).abs();
-    let pert = (dbc * e_tc + dbr * e_tr + e3a * e_tc * e_tr) * (1.0 + 8.0 * U);
+    // the exact |e3| is at most |computed e3| + its rounding error (as in `derivatives`)
+    let e3m = (z00 - z01 - z10 + z11).abs() + G3 * (z00.abs() + z01.abs() + z10.abs() + z11.abs());
+    let pert = (dbc * e_tc + dbr * e_tr + e3m * e_tc * e_tr) * (1.0 + 8.0 * U);
     let err = INFL
         * (G12 * (cell.ze.abs() + at * cell.dz.abs() + b_abs + cell.bend.abs() * t * t)
             + pert
@@ -1698,6 +1699,47 @@ fn bin_bounds_with(p: &Patch, s: &Setup, corner_angles: &[f64; 4], iv: &Interval
     (lb, ub)
 }
 
+/// How far past a bin's ends its lower bounds must hold (Lemma A11 (d)): the exact sightline to
+/// a target near the bin's end leaves the float direction by up to asin(e_pos / d) <= w for
+/// distances d >= 3 res (nearer patches are in the near table).
+fn lb_widen(s: &Setup) -> f64 {
+    1.0001 * ((s.e_ue + s.e_ve) * s.res) / (3.0 * s.res) + 1e-15
+}
+
+/// A bin's interval widened by [`lb_widen`], for its lower bounds.
+fn widened(iv: &Interval, s: &Setup) -> Interval {
+    let w = lb_widen(s);
+    Interval::new(iv.ta - w, iv.tb + w)
+}
+
+/// The bounds a bin keeps for a patch whose directions certainly include [lo_in, hi_in]: the upper
+/// bound on the bin, the lower bound on the bin widened by [`lb_widen`] (-inf unless the patch
+/// covers all of that). Computed in full only when it could raise `low`.
+#[cfg(test)]
+fn kept_bounds(p: &Patch, s: &Setup, corner_angles: &[f64; 4], iv: &Interval, lo_in: f64, hi_in: f64) -> (f64, f64) {
+    kept_bounds_above(p, s, corner_angles, iv, lo_in, hi_in, f64::NEG_INFINITY)
+}
+
+/// [`kept_bounds_above`] from a PatchPoly (the same bounds, bit for bit).
+#[allow(clippy::too_many_arguments)]
+fn kept_bounds_pp(p: &Patch, q: &PatchPoly, s: &Setup, corner_angles: &[f64; 4], iv: &Interval, lo_in: f64, hi_in: f64, low: f64) -> (f64, f64) {
+    let (lb, ub) = bin_bounds_pp(p, q, s, corner_angles, iv, lo_in <= iv.ta && hi_in >= iv.tb);
+    if lb <= low || ub <= low {
+        return (f64::NEG_INFINITY, ub);
+    }
+    let wv = widened(iv, s);
+    (bin_bounds_pp(p, q, s, corner_angles, &wv, lo_in <= wv.ta && hi_in >= wv.tb).0, ub)
+}
+
+fn kept_bounds_above(p: &Patch, s: &Setup, corner_angles: &[f64; 4], iv: &Interval, lo_in: f64, hi_in: f64, low: f64) -> (f64, f64) {
+    let (lb, ub) = bin_bounds_with(p, s, corner_angles, iv, lo_in <= iv.ta && hi_in >= iv.tb);
+    if lb <= low || ub <= low {
+        return (f64::NEG_INFINITY, ub);
+    }
+    let wv = widened(iv, s);
+    (bin_bounds_with(p, s, corner_angles, &wv, lo_in <= wv.ta && hi_in >= wv.tb).0, ub)
+}
+
 /// The direction-independent parts of centre_max and bin_bounds_with for one patch,
 /// computed once and shared by all the bins the patch meets (the same expressions, so
 /// the same values as computing them per bin).
@@ -1959,8 +2001,7 @@ impl Bins {
                         // a span wrapping past +-pi has k outside 0..n: its edges are
                         // shifted by 2 pi, so compute them as such (as always)
                         let iv = if k == i { table[i as usize] } else { Interval::new(edge(k), edge(k + 1)) };
-                        let covers = hp.lo_in <= iv.ta && hp.hi_in >= iv.tb;
-                        let (lb, ub) = bin_bounds_with(&p, s, &ca, &iv, covers);
+                        let (lb, ub) = kept_bounds_above(&p, s, &ca, &iv, hp.lo_in, hp.hi_in, low[li]);
                         if ub <= low[li] {
                             continue;
                         }
@@ -2410,7 +2451,7 @@ impl SBins {
             let (lb, ub) = if covers {
                 let ca = *angles.get_or_insert_with(|| ang.patch(r0, c0));
                 let q = poly.get_or_insert_with(|| PatchPoly::new(&p, s));
-                bin_bounds_pp(&p, q, s, &ca, iv, covers)
+                kept_bounds_pp(&p, q, s, &ca, iv, hp.lo_in, hp.hi_in, self.low[li])
             } else {
                 (f64::NEG_INFINITY, hp.slope)
             };
@@ -3369,6 +3410,53 @@ mod tests {
         }
         assert_eq!(differ[..2], [0, 0], "the proof's window, and the margin");
         assert!(differ[2] > 10 && differ[3] > 30, "a window 1 or 2 cells too small: {differ:?} of 60 differ");
+    }
+
+    /// Lemma A11 (d): the exact sightline to a target near a bin's end can leave the bin by up to
+    /// w = 1.0001 e_pos / (3 res) + 1e-15 in direction, so a lower bound a bin keeps must hold on
+    /// [ta - w, tb + w]: every ray there has to meet the patch. Far patches seen from an observer
+    /// with a large position error (column ~98,000), bins ending near a patch's last direction.
+    #[test]
+    fn a_kept_lower_bound_holds_past_the_bins_ends() {
+        let (rows, cols) = (24usize, 100_000usize);
+        let z: Vec<f64> = (0..rows * cols).map(|i| ((i * 7 + i / cols * 3) % 5) as f64 * 0.3).collect();
+        let res = 1.0 / 3.0;
+        let t = [0.0, res, 0.0, rows as f64 * res, 0.0, -res];
+        let g = Grid::new(&z, rows, cols, t).unwrap();
+        let (x, y) = (98_000.123_456_7 * res, 12.371 * res);
+        let s = setup(&g, x, y, &Options::default()).unwrap();
+        let w = 1.0001 * ((s.e_ue + s.e_ve) * s.res) / (3.0 * s.res) + 1e-15;
+        assert!(w > 1e-13, "w {w:e}: the observer must carry a sizeable position error");
+        let (mut kept, mut bites) = (0, 0);
+        for (dr, dc) in [(-5i64, -400i64), (3, -1500), (6, -900), (-9, -3000), (8, 2000), (-2, 700)] {
+            let (r0, c0) = (s.ve.floor() as i64 + dr, s.ue.floor() as i64 + dc);
+            let p = corners(&g, r0, c0);
+            let mut ca = [0.0f64; 4];
+            for (i, (a_, b_)) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
+                ca[i] = (p.r0 + b_ - s.ve).atan2(p.c0 + a_ - s.ue);
+            }
+            let (lo, hi) = (ca.iter().cloned().fold(f64::INFINITY, f64::min), ca.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+            let meets = |th: f64| stretch_d(&s, p.r0, p.c0, th.cos(), th.sin()).is_some();
+            for k in 0..400 {
+                let f = k as f64 * 0.05; // bin ends from the patch's edge to 20 w inside it
+                for (ta, tb) in [(hi - f * w - 1e-7, hi - f * w), (lo + f * w, lo + f * w + 1e-7)] {
+                    let iv = Interval::new(ta, tb);
+                    let (plain, _) = bin_bounds_with(&p, &s, &ca, &iv, lo <= ta && hi >= tb);
+                    let outside = !meets(ta - w) || !meets(tb + w);
+                    bites += (plain > f64::NEG_INFINITY && outside) as usize;
+                    let (lb, ub) = kept_bounds(&p, &s, &ca, &iv, lo, hi);
+                    let q = PatchPoly::new(&p, &s);
+                    let pp = kept_bounds_pp(&p, &q, &s, &ca, &iv, lo, hi, f64::NEG_INFINITY);
+                    assert_eq!((lb.to_bits(), ub.to_bits()), (pp.0.to_bits(), pp.1.to_bits()), "the sector bins keep the same bounds");
+                    if lb > f64::NEG_INFINITY {
+                        kept += 1;
+                        assert!(!outside, "patch ({dr}, {dc}), bin [{ta}, {tb}], w {w:e}: kept lb {lb} but a ray within w misses");
+                    }
+                }
+            }
+        }
+        assert!(bites > 0, "no case where the bin's own bound would be kept wrongly: the test can't tell");
+        assert!(kept > 100, "{kept} lower bounds kept");
     }
 
     /// The shifted observer is exactly the same point, where a shifted geotransform isn't.

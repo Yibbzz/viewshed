@@ -208,8 +208,9 @@ def gap_and_error(cell, z00, z01, z10, z11, c0, r0, t):
              + (abs(z10) * abs(1 - tc) + abs(z11) * abs(tc)) * abs(tr))
     dbc = abs(z01 - z00) * abs(1 - tr) + abs(z11 - z10) * abs(tr)
     dbr = abs(z10 - z00) * abs(1 - tc) + abs(z11 - z01) * abs(tc)
-    e3a = abs(z00 - z01 - z10 + z11)
-    pert = (dbc * e_tc + dbr * e_tr + e3a * e_tc * e_tr) * (1 + 8 * U)
+    # the exact |e3| is at most |computed e3| + its rounding error (as in derivatives)
+    e3m = abs(z00 - z01 - z10 + z11) + G3 * (abs(z00) + abs(z01) + abs(z10) + abs(z11))
+    pert = (dbc * e_tc + dbr * e_tr + e3m * e_tc * e_tr) * (1 + 8 * U)
     err = INFL * (G12 * (abs(cell.ze) + at * abs(cell.dz) + b_abs + abs(cell.bend) * t * t)
                   + pert + cell.e_ze + at * cell.e_dz + t * t * cell.e_bend)
     return g, err, e_tc, e_tr
