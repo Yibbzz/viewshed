@@ -90,6 +90,7 @@ def test_patch_skipped_beside_the_sightline(mode, mirror, monkeypatch):
         gt, obs = (x0, res, 0.0, y0, 0.0, -res), (x, y0 - 1.5 * res)
         if mirror:
             z, gt, obs = z.T.copy(), (y0, -res, 0.0, x0, 0.0, res), (obs[1], obs[0])
-        want = nb.viewshed(z, gt, obs, 1.0, 1.0, None, curvature=False, clearance=False)[0]
-        got = functions.viewshed(z, gt, obs, observer_height=1.0, target_height=1.0, curvature=False, surface="bilinear")
-        assert np.array_equal(got, want), (gt, obs, np.argwhere(got != want))
+        # 0.6.1: a 1e11 cliff is past the +-1e7 the exact bounds assume, so it is refused (the case
+        # was answered correctly before; the internal Rust functions still accept it)
+        with pytest.raises(ValueError, match="beyond"):
+            functions.viewshed(z, gt, obs, observer_height=1.0, target_height=1.0, curvature=False, surface="bilinear")

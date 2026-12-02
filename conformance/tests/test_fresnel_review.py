@@ -93,8 +93,9 @@ def test_roots_next_to_an_end(ha, hb, d):
 def test_huge_wall():
     z = np.zeros((4, 12))
     z[:, 6] = 1e307
-    got = functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
-    assert got < -1e306
+    # 0.6.1: heights past +-1e7 are refused (before, the clearance was < -1e306)
+    with pytest.raises(ValueError, match="beyond"):
+        functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 4.0, 0.0, -1.0), (1.5, 2.2, 5.0), (10.5, 2.2, 5.0), 1e9, curvature=False)
 
 
 @pytest.mark.parametrize("wall", [1e150, 1e155, 1e200, 1e306, 1e307, 1.7e308])
@@ -103,8 +104,9 @@ def test_huge_walls_never_look_clear(wall):
     z = np.zeros((12, 30))
     z[:, 14] = wall
     a, b = (1.7, 6.1, 3.0), (27.2, 5.2, 3.0)
-    got = functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
-    assert got < -wall / 1e3
+    # 0.6.1: refused, as past +-1e7 (before, the clearance was < -wall / 1e3)
+    with pytest.raises(ValueError, match="beyond"):
+        functions.fresnel_clearance(z, (0.0, 1.0, 0.0, 12.0, 0.0, -1.0), a, b, 1e9, curvature=False)
 
 
 def walls(cols, wall):
@@ -135,11 +137,12 @@ def test_column_difference_that_underflows():
 
 
 def test_intervisible_end_beside_a_wall():
-    from conformance import oracle
+    # 0.6.1: 1,000,000 columns is past the 100,000 the exact bounds assume, so it is refused (the
+    # case, which found a bug in 0.5.0, was answered as the oracle does before)
     cols, res = 1000000, 1 / 3
     z = np.zeros((8, cols))
     z[:, cols - 60:], z[:, cols - 75], z[:, :cols - 90] = 1e5, 0.5, 1e5
     gt = (0.1, res, 0.0, 4000000.1, 0.0, -res)
     a, b = (333313.26666736236, 3999998.331594243, 0.05), (333303.5999991166, 3999999.2639281666, 0.49351068894247624)
-    want = oracle.line_of_sight(z, gt, a, b, curvature=False)
-    assert functions.intervisible(z, gt, a, b, curvature=False) == (want[0] if isinstance(want, tuple) else want)
+    with pytest.raises(ValueError, match="100,000"):
+        functions.intervisible(z, gt, a, b, curvature=False)
