@@ -2,7 +2,7 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
-## Unreleased
+## 0.6.1 (2026-12-02)
 
 ### Fixed
 - Exact viewshed: with heights that overflow (such as 1e308 beside -1e308) an error bound came out NaN and the bins dropped the patch, showing hidden cells; NaN bounds now keep it. `Terrain` refuses such heights anyway (below).
@@ -117,6 +117,7 @@ First release on PyPI and crates.io.
 - Rust core on all cores; abi3 wheels for Linux (x86_64, aarch64), macOS (Intel, Apple) and Windows, Python 3.9+; no GDAL, GRASS or compiler needed.
 - Conformance suite: exact bilinear oracle, independent r.viewshed-model oracle, GRASS comparisons.
 
+[0.6.1]: https://github.com/Yibbzz/viewshed/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/Yibbzz/viewshed/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Yibbzz/viewshed/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Yibbzz/viewshed/compare/v0.3.0...v0.4.0
