@@ -56,7 +56,8 @@ pub(crate) use shadow::{shadow, ShadowOptions};
 pub(crate) use sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
 pub(crate) use sunpos::sun_hours;
 
-/// What [`Terrain`] is made of, for this repository's own tests and benchmarks: no stability promised.
+/// What [`Terrain`] is made of, for this repository's own tests and benchmarks: no stability promised,
+/// and no exactness guarantee past the limits [`Terrain`] enforces (it checks less).
 #[doc(hidden)]
 pub mod internal {
     pub use crate::fresnel::{fresnel_clearance, fresnel_stats};
@@ -126,7 +127,7 @@ pub enum Error {
     InvalidAzimuthCount,
     /// A minimum distance that isn't a finite number >= 0.
     InvalidMinDistance,
-    /// An eye or target height that isn't a finite number >= 0.
+    /// An eye or target height that isn't a finite number >= 0 (or, for [`Terrain`], is over 1e7).
     InvalidHeight,
     /// A height that is infinite (no-data is NaN).
     InfiniteHeight { row: usize, col: usize },
@@ -150,6 +151,9 @@ pub enum Error {
     HeightOutOfRange { row: usize, col: usize },
     /// [`Terrain`]: a cell size outside 1e-6 ..= 1e6 (the exact bounds assume it inside).
     CellSizeOutOfRange,
+    /// [`Terrain`]: an earth whose curvature drops more than 1e7 across the raster's diagonal
+    /// (the exact bounds assume at most that).
+    CurvatureOutOfRange,
 }
 
 impl fmt::Display for Error {
@@ -191,6 +195,7 @@ impl fmt::Display for Error {
             Error::RasterTooLarge { rows, cols } => write!(f, "a {rows} x {cols} raster: sides of at most 100,000 cells are supported"),
             Error::HeightOutOfRange { row, col } => write!(f, "the height at row {row}, column {col} is beyond +-1e7 (not supported)"),
             Error::CellSizeOutOfRange => write!(f, "the cell size must be between 1e-6 and 1e6"),
+            Error::CurvatureOutOfRange => write!(f, "the earth's curvature drops more than 1e7 across the raster (earth_radius too small)"),
         }
     }
 }

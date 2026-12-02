@@ -5,10 +5,12 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 ## Unreleased
 
 ### Fixed
+- Exact viewshed: with heights that overflow (such as 1e308 beside -1e308) an error bound came out NaN and the bins dropped the patch, showing hidden cells; NaN bounds now keep it. `Terrain` refuses such heights anyway (below).
+- `VIEWSHED_SECN` (a test setting for the sector count) below 2 is ignored: with one sector, culling could hide visible cells.
 - Exact viewshed: the table that bounds the terrain next to the observer is looked up over a direction range widened by the observer's position error (it could fall short of it with the observer tens of thousands of cells from the raster's origin). No wrong answer was found.
 
 ### Changed
-- `Terrain` refuses rasters outside the limits its exact answers assume: sides over 100,000 cells (`RasterTooLarge`), heights beyond ±1e7 (`HeightOutOfRange`) and cell sizes outside 1e-6 ..= 1e6 (`CellSizeOutOfRange`); in Python, `ValueError`. Before, the guarantee lapsed there without saying so.
+- `Terrain` refuses rasters outside the limits its exact answers assume: sides over 100,000 cells (`RasterTooLarge`), heights beyond ±1e7 (`HeightOutOfRange`) and cell sizes outside 1e-6 ..= 1e6 (`CellSizeOutOfRange`); in Python, `ValueError`. Its methods also refuse eye and target heights over 1e7 (`InvalidHeight`, `InvalidPointHeight` for pairs) and an earth whose curvature drops more than 1e7 across the raster's diagonal (`CurvatureOutOfRange`, for a tiny `earth_radius`). Before, the guarantee lapsed there without saying so. The functions in `viewshed::internal` keep their old checks and are outside the guarantee past these limits.
 
 ## 0.6.0 (2026-12-02)
 

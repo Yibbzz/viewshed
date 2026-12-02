@@ -2007,7 +2007,7 @@ impl Bins {
                         }
                         if lb > low[li] {
                             low[li] = lb;
-                            cand[li].retain(|c| c.ub > lb);
+                            cand[li].retain(|c| !(c.ub <= lb)) // NaN kept;
                         }
                         cand[li].push(Cand { r0: *r0, c0: *c0, lo_in: hp.lo_in, hi_in: hp.hi_in, ub });
                         if cand[li].len() > CAND_CAP {
@@ -2063,7 +2063,8 @@ fn bins_verdict(bins: &Bins, grid: &Grid, s: &Setup, lo: f64, hi: f64, theta: f6
             if lb > hi {
                 return Verdict::Hidden;
             }
-            if ub >= lo {
+            if !(ub < lo) {
+                // (NaN counts as straddling)
                 straddle.push((c.r0, c.c0));
                 if straddle.len() > 8 {
                     return Verdict::Unknown; // the walk will be quicker than more checks
@@ -2460,7 +2461,7 @@ impl SBins {
             }
             if lb > self.low[li] {
                 self.low[li] = lb;
-                self.cand[li].retain(|c| c.ub > lb);
+                self.cand[li].retain(|c| !(c.ub <= lb)) // NaN kept;
             }
             self.cand[li].push(Cand { r0, c0, lo_in: hp.lo_in, hi_in: hp.hi_in, ub });
             if self.cand[li].len() > CAND_CAP {
@@ -2501,7 +2502,8 @@ impl SBins {
                 if lb > hi {
                     return Verdict::Hidden;
                 }
-                if ub >= lo {
+                if !(ub < lo) {
+                // (NaN counts as straddling)
                     straddle.push((c.r0, c.c0));
                     if straddle.len() > 8 {
                         return Verdict::Unknown;
@@ -2817,6 +2819,12 @@ fn near_table(grid: &Grid, s: &Setup, eye: f64) -> Option<NearTable> {
     Some(NearTable { ub, scale, delta, pad, w_near })
 }
 
+/// The sector count: SEC_N, or VIEWSHED_SECN.
+fn sector_count(var: Option<&str>) -> usize {
+    // culling needs two sectors at least (one sector meets a block in two pieces)
+    var.and_then(|v| v.parse().ok()).filter(|&n: &usize| n >= 2).unwrap_or(SEC_N)
+}
+
 /// The cells by the sector-parallel horizon (VIEWSHED_MODE=sector). `sparse`: whole
 /// directions may have no targets (field-of-view limits), so look for sectors to skip.
 fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], seen: &mut [bool], eye: f64, sparse: bool) {
@@ -2831,7 +2839,7 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
     let kb = CULL_BLOCK;
     // VIEWSHED_SECN overrides the sector count (conformance runs few sectors so that
     // blocks fit inside them and culling is exercised on small rasters)
-    let nsec: usize = std::env::var("VIEWSHED_SECN").ok().and_then(|v| v.parse().ok()).unwrap_or(SEC_N);
+    let nsec = sector_count(std::env::var("VIEWSHED_SECN").ok().as_deref());
     let base = -PI + SEC_SHIFT;
     let width = 2.0 * PI / nsec as f64;
     let to_sec = |t: f64| {
@@ -3521,6 +3529,31 @@ mod tests {
     }
 
     /// The shifted observer is exactly the same point, where a shifted geotransform isn't.
+    /// Second review (2026-12-02): +-1e308 beside each other make e3 = inf - inf = NaN, and the
+    /// bins' admit tests dropped the patch, showing 1,835 hidden cells (sector mode; the walk
+    /// sees 63,687). Outside the model (Terrain refuses it), but the admits must keep NaN.
+    #[test]
+    fn a_nan_bound_keeps_its_patch() {
+        let n = 256;
+        let mut z = vec![0.0; n * n];
+        z[128 * n + 138] = 1e308;
+        z[128 * n + 139] = -1e308;
+        let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
+        let o = Options { observer_height: 1.6, curvature: false, ..Options::default() };
+        let seen = viewshed(&g, 128.3 + 0.5, n as f64 - 128.2 - 0.5, &o).unwrap();
+        assert_eq!(seen.iter().filter(|&&v| v).count(), 63_687);
+    }
+
+    #[test]
+    fn fewer_than_two_sectors_is_ignored() {
+        assert_eq!(sector_count(None), SEC_N);
+        assert_eq!(sector_count(Some("16")), 16);
+        assert_eq!(sector_count(Some("2")), 2);
+        for v in ["1", "0", "-3", "x"] {
+            assert_eq!(sector_count(Some(v)), SEC_N, "{v}");
+        }
+    }
+
     #[test]
     fn the_shifted_observer_is_the_same_point() {
         let n = 500;

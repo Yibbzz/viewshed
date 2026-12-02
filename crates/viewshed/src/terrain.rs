@@ -71,7 +71,9 @@ impl Terrain {
     /// geotransform. The checks of [`Grid::new`], and the limits the exact bounds assume: sides
     /// of at most 100,000 cells ([`Error::RasterTooLarge`]), heights within ±1e7
     /// ([`Error::HeightOutOfRange`]) and a cell size in 1e-6 ..= 1e6
-    /// ([`Error::CellSizeOutOfRange`]). Cells are taken as squares of side `|transform[1]|`
+    /// ([`Error::CellSizeOutOfRange`]). Its methods also refuse eye and target heights over 1e7
+    /// ([`Error::InvalidHeight`], or [`Error::InvalidPointHeight`] for pairs) and an earth whose
+    /// curvature drops more than 1e7 across the raster's diagonal ([`Error::CurvatureOutOfRange`]). Cells are taken as squares of side `|transform[1]|`
     /// (`|transform[5]|` may differ from it by up to 1e-9 of it); the answers are exact for that.
     pub fn new<T: Copy + Into<f64>>(heights: &[T], rows: usize, cols: usize, transform: [f64; 6]) -> Result<Self, Error> {
         let z: Vec<f64> = heights.iter().map(|&v| v.into()).collect();
@@ -124,6 +126,10 @@ impl Terrain {
             ..Options::default()
         };
         check_options(&opts)?;
+        self.checked(&[])?;
+        if let Some(index) = watchers.iter().position(|w| w.height > MAX_HEIGHT) {
+            return Err(Error::Observer { index, error: Box::new(Error::InvalidHeight) });
+        }
         bilinear::hiding::hiding_height(&self.grid(), watchers, &opts)
     }
 
@@ -135,6 +141,7 @@ impl Terrain {
     /// [`Terrain::line_of_sight`] for many pairs, in parallel.
     pub fn lines_of_sight(&self, pairs: &[(Observer, Observer)], mode: Mode) -> Result<Vec<bool>, Error> {
         exact_only(mode)?;
+        self.pairs(pairs)?;
         intervisible(&self.grid(), &points(pairs), &self.los())
     }
 
@@ -142,13 +149,14 @@ impl Terrain {
     /// [`fresnel_clearance`](crate::fresnel_clearance). Exact only.
     pub fn fresnel_clearance(&self, links: &[(Observer, Observer)], frequency: f64, mode: Mode) -> Result<Vec<Clearance>, Error> {
         exact_only(mode)?;
+        self.pairs(links)?;
         fresnel_clearance(&self.grid(), &points(links), frequency, &self.los())
     }
 
     /// From which cells can an eye `observer_height` above the surface see `target`? Exact only.
     pub fn reverse_viewshed(&self, target: Observer, observer_height: f64, max_distance: Option<f64>, mode: Mode) -> Result<Vec<bool>, Error> {
         exact_only(mode)?;
-        heights(&[target.height, observer_height])?;
+        self.checked(&[target.height, observer_height])?;
         let opts = Options { observer_height, max_distance, ..self.view(target.height) };
         reverse_viewshed(&self.grid(), target.x, target.y, &opts)
     }
@@ -157,7 +165,7 @@ impl Terrain {
     /// returning false ([`Error::Cancelled`]). Exact only.
     pub fn cumulative(&self, observers: &[Observer], range: Range, mode: Mode, progress: &Progress) -> Result<Vec<u32>, Error> {
         exact_only(mode)?;
-        heights(&[range.target_height])?;
+        self.checked(&[range.target_height])?;
         for (index, o) in observers.iter().enumerate() {
             heights(&[o.height]).map_err(|e| Error::Observer { index, error: Box::new(e) })?;
         }
@@ -176,7 +184,7 @@ impl Terrain {
     /// (NaN: no data), and how many observers there are. Exact only.
     pub fn visibility_index(&self, stride: usize, height: f64, range: Range, mode: Mode, progress: &Progress) -> Result<(Vec<f64>, usize), Error> {
         exact_only(mode)?;
-        heights(&[height, range.target_height])?;
+        self.checked(&[height, range.target_height])?;
         let opts = Options { observer_height: height, ..self.ranged(range) };
         visibility_index_with_progress(&self.grid(), stride, &opts, progress)
     }
@@ -184,7 +192,7 @@ impl Terrain {
     /// Which cells are lit by `sun`, `target_height` above their surface? Exact only.
     pub fn shadow(&self, sun: Sun, target_height: f64, mode: Mode) -> Result<Vec<bool>, Error> {
         exact_only(mode)?;
-        heights(&[target_height])?;
+        self.checked(&[target_height])?;
         shadow(&self.grid(), sun, &self.lit(target_height))
     }
 
@@ -192,7 +200,7 @@ impl Terrain {
     /// Exact only.
     pub fn sun_hours(&self, suns: &[(Sun, f64)], target_height: f64, mode: Mode) -> Result<Vec<f64>, Error> {
         exact_only(mode)?;
-        heights(&[target_height])?;
+        self.checked(&[target_height])?;
         sun_hours(&self.grid(), suns, &self.lit(target_height))
     }
 
@@ -201,7 +209,7 @@ impl Terrain {
     pub fn horizon(&self, azimuth_deg: f64, target_height: f64, max_distance: Option<f64>, mode: Mode) -> Result<Vec<f64>, Error> {
         exact_only(mode)?;
         let Earth { curvature, refraction, radius } = self.earth;
-        heights(&[target_height])?;
+        self.checked(&[target_height])?;
         horizon_map(&self.grid(), azimuth_deg, &HorizonOptions { target_height, curvature, refraction, earth_radius: radius, max_distance })
     }
 
@@ -210,7 +218,7 @@ impl Terrain {
     pub fn sky_view_factor(&self, kind: SkyViewFactor, azimuths: usize, target_height: f64, max_distance: Option<f64>, mode: Mode) -> Result<Vec<f64>, Error> {
         exact_only(mode)?;
         let Earth { curvature, refraction, radius } = self.earth;
-        heights(&[target_height])?;
+        self.checked(&[target_height])?;
         sky_view_factor(&self.grid(), kind, &SkyOptions { azimuths, max_distance, target_height, curvature, refraction, earth_radius: radius })
     }
 
@@ -218,6 +226,31 @@ impl Terrain {
     pub fn openness(&self, kind: Openness, azimuths: usize, max_distance: Option<f64>, mode: Mode) -> Result<Vec<f64>, Error> {
         exact_only(mode)?;
         openness(&self.grid(), kind, &OpennessOptions { azimuths, max_distance })
+    }
+
+    /// The curvature drop across the raster's diagonal, at most MAX_HEIGHT (the exact bounds
+    /// assume it); also the heights.
+    fn checked(&self, h: &[f64]) -> Result<(), Error> {
+        let Earth { curvature, refraction, radius } = self.earth;
+        if curvature {
+            let res = self.transform[1].abs();
+            let d2 = ((self.rows * self.rows + self.cols * self.cols) as f64) * res * res;
+            let drop = (1.0 - refraction) / (2.0 * radius);
+            // (a drop that isn't finite keeps its own error, InvalidCurvature)
+            if drop.is_finite() && !(drop.abs() * d2 <= MAX_HEIGHT) {
+                return Err(Error::CurvatureOutOfRange);
+            }
+        }
+        heights(h)
+    }
+
+    /// Pair heights over MAX_HEIGHT; NaN and negative ones keep the functions' own check.
+    fn pairs(&self, pairs: &[(Observer, Observer)]) -> Result<(), Error> {
+        self.checked(&[])?;
+        match pairs.iter().position(|(a, b)| a.height > MAX_HEIGHT || b.height > MAX_HEIGHT) {
+            Some(pair) => Err(Error::InvalidPointHeight { pair }),
+            None => Ok(()),
+        }
     }
 
     fn los(&self) -> LosOptions {
@@ -259,7 +292,7 @@ fn exact_only(mode: Mode) -> Result<(), Error> {
 }
 
 fn heights(h: &[f64]) -> Result<(), Error> {
-    if h.iter().all(|&h| h >= 0.0 && h.is_finite()) { Ok(()) } else { Err(Error::InvalidHeight) }
+    if h.iter().all(|&h| (0.0..=MAX_HEIGHT).contains(&h)) { Ok(()) } else { Err(Error::InvalidHeight) }
 }
 
 fn point(o: Observer) -> Point {
@@ -314,7 +347,7 @@ impl Viewshed<'_> {
     /// Row by row, the terrain's shape.
     pub fn run(self) -> Result<Vec<bool>, Error> {
         let grid = self.terrain.grid();
-        heights(&[self.opts.observer_height, self.opts.target_height])?;
+        self.terrain.checked(&[self.opts.observer_height, self.opts.target_height])?;
         check_options(&self.opts)?;
         limits::validate(&self.opts)?;
         match self.mode {
@@ -327,6 +360,43 @@ impl Viewshed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Eye and target heights over 1e7, and an earth whose curvature drops more than 1e7 across
+    /// the raster, are past what the exact bounds assume: refused by every method.
+    #[test]
+    fn eye_target_and_earth_limits_are_enforced() {
+        let gt = [0.0, 1.0, 0.0, 8.0, 0.0, -1.0];
+        let t = Terrain::new(&[0.0; 64], 8, 8, gt).unwrap();
+        let (ok, big) = (1e7, 1e7 * (1.0 + f64::EPSILON));
+        let at = |h| Observer::at(2.5, 2.5).height(h);
+        let far = |h| Observer::at(6.5, 5.5).height(h);
+        let none = |_: usize, _: usize| true;
+        assert!(t.viewshed(at(ok)).target_height(ok).run().is_ok());
+        assert_eq!(t.viewshed(at(big)).run(), Err(Error::InvalidHeight));
+        assert_eq!(t.viewshed(at(1.6)).target_height(big).run(), Err(Error::InvalidHeight));
+        assert_eq!(t.reverse_viewshed(at(1.6), big, None, Mode::Exact), Err(Error::InvalidHeight));
+        assert_eq!(t.cumulative(&[at(1.6), at(big)], Range::default(), Mode::Exact, &none), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
+        assert_eq!(t.visibility_index(1, big, Range::default(), Mode::Exact, &none), Err(Error::InvalidHeight));
+        assert_eq!(t.hiding_height(&[at(1.6), at(big)], None, Mode::Exact), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
+        assert!(t.line_of_sight(at(ok), far(ok), Mode::Exact).is_ok());
+        assert_eq!(t.lines_of_sight(&[(at(1.0), far(1.0)), (at(1.0), far(big))], Mode::Exact), Err(Error::InvalidPointHeight { pair: 1 }));
+        assert_eq!(t.fresnel_clearance(&[(at(big), far(1.0))], 1e9, Mode::Exact).err(), Some(Error::InvalidPointHeight { pair: 0 }));
+        assert_eq!(t.shadow(Sun { azimuth_deg: 40.0, elevation_deg: 30.0 }, big, Mode::Exact).err(), Some(Error::InvalidHeight));
+        assert_eq!(t.horizon(30.0, big, None, Mode::Exact).err(), Some(Error::InvalidHeight));
+        // the curvature drop across the raster's diagonal, (1 - k) d^2 / 2R, at most 1e7
+        let d2 = 2.0 * 64.0; // (8 cells)^2 * 2, res 1
+        let radius = |r: f64| t.clone().with_earth(Earth { curvature: true, refraction: 0.0, radius: r });
+        let edge = d2 / 2.0 / 1e7;
+        assert!(radius(edge).viewshed(at(1.6)).run().is_ok());
+        let tiny = radius(edge * (1.0 - 4.0 * f64::EPSILON));
+        assert_eq!(tiny.viewshed(at(1.6)).run(), Err(Error::CurvatureOutOfRange));
+        assert_eq!(tiny.line_of_sight(at(1.0), far(1.0), Mode::Exact), Err(Error::CurvatureOutOfRange));
+        assert_eq!(tiny.shadow(Sun { azimuth_deg: 40.0, elevation_deg: 30.0 }, 0.0, Mode::Exact).err(), Some(Error::CurvatureOutOfRange));
+        assert_eq!(tiny.horizon(30.0, 0.0, None, Mode::Exact).err(), Some(Error::CurvatureOutOfRange));
+        assert_eq!(tiny.hiding_height(&[at(1.6)], None, Mode::Exact).err(), Some(Error::CurvatureOutOfRange));
+        let flat = t.clone().with_earth(Earth { curvature: false, refraction: 0.0, radius: 1e-300 });
+        assert!(flat.viewshed(at(1.6)).run().is_ok());
+    }
 
     /// The exact bounds assume sides <= 100,000 cells, |height| <= 1e7 and a cell size in
     /// 1e-6 ..= 1e6: accepted at those limits, refused just past them.
