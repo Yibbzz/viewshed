@@ -7,7 +7,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 ### Added
 - `viewshed.Terrain` / `viewshed::Terrain`: a raster and its earth, checked once, with every question as a method: `viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`, `ztv`, `line_of_sight`, `hiding_height`, `fresnel_clearance`, `shadow`, `sun_hours`, `horizon`, `sky_view_factor` and `openness`. Everything is on the bilinear surface. `viewshed` also has a fast, approximate mode (`mode="fast"`); the default is exact.
 - `Terrain.hiding_height`: per cell, how tall a target can be and stay hidden from every watcher.
-- `Terrain.ztv` is exact on the bilinear surface: the sum of the targets' reverse viewsheds. The function `ztv` is on the r.viewshed model.
+- `Terrain.ztv` is exact on the bilinear surface: the sum of the targets' reverse viewsheds.
 
 ### Fixed
 - An infinite or NaN `observer_height` or `target_height` is an error in every Python function, in every method of `Terrain`, and in the Rust viewshed functions (`viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`). In 0.5.0 an infinite one panicked on the bilinear surface (0.5.0's note on infinite heights holds for the raster's heights and for points only).
@@ -16,7 +16,10 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - The functions are gone; ask `Terrain` instead (Python and Rust): `viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`, `ztv`, `shadow`, `sun_hours`, `sky_view_factor`, `openness` and `fresnel_clearance` are its methods, `horizon_map` is `Terrain.horizon` and `intervisible` is `Terrain.line_of_sight`. Their answers are unchanged, except `ztv`'s (above).
 - The r.viewshed model is one function, `rviewshed`, the same answers as `viewshed(surface="rviewshed")` had. `viewshed` had that model as its default; `Terrain.viewshed` is exact on the bilinear surface, so its answers differ. `reverse_viewshed`, `cumulative`, `visibility_index` and `ztv` no longer have that model.
 - `observer_height` is `height` in `Terrain.viewshed`, `cumulative` and `visibility_index`.
-- Rust: `Error` has new variants, `ModeUnsupported` and `InvalidHeight`; the sampled `line_of_sight`, deprecated since 0.4.0, is gone.
+- Rust: `Error` has new variants, `ModeUnsupported` and `InvalidHeight`; the sampled `line_of_sight`, deprecated since 0.4.0, is gone; `Surface` and `Options::surface` are gone (`rviewshed` is the r.viewshed model, `Terrain` the bilinear surface).
+
+### Documentation
+- 0.5.0 said the r.viewshed model matches GRASS 8.4 on every cell. That holds on the conformance suite; on large real rasters a few cells in a million can differ (apparently rounding near ties; which side is right is not established).
 
 ## 0.5.0 (2026-12-01)
 

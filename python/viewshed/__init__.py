@@ -12,7 +12,8 @@ is on.
 
 Everything a `Terrain` answers is on the bilinear surface (heights at cell centres,
 bilinear between them) and exact for it: see its methods. `rviewshed` is the other
-model, the one GRASS `r.viewshed` uses, and matches GRASS cell for cell.
+model, the one GRASS `r.viewshed` uses (it matches GRASS 8.4 on all but a few cells in a
+million).
 
 Earth curvature and refraction are on by default: every point is lowered by
 d^2 / (2 R) * (1 - refraction) at horizontal distance d, as in GRASS

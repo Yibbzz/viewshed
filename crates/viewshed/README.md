@@ -8,7 +8,7 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 
 0.5.0 (adds sky view factor and openness, Fresnel clearance, field-of-view limits, progress and cancelling, raster files and cropped results, and fixes rare wrong results). See the [repository](https://github.com/Yibbzz/viewshed) for the plan and the conformance suite that checks every result.
 
-- **Exact, and checked.** Everything a `Terrain` answers is exact on the bilinear surface (heights at cell centres, bilinear between them) and is checked against independent oracles in rational arithmetic (see [Bilinear surface](#bilinear-surface)); float decisions are certified by rigorous rounding-error bounds, ties settled exactly. `rviewshed` is the model GRASS `r.viewshed` uses, and matches GRASS 8.4 on every cell, with and without earth curvature and refraction; an oracle written from the method's description backs that up. Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
+- **Exact, and checked.** Everything a `Terrain` answers is exact on the bilinear surface (heights at cell centres, bilinear between them) and is checked against independent oracles in rational arithmetic (see [Bilinear surface](#bilinear-surface)); float decisions are certified by rigorous rounding-error bounds, ties settled exactly. `rviewshed` is the model GRASS `r.viewshed` uses. It matches GRASS 8.4 on every cell of the conformance suite, with and without earth curvature and refraction, and an oracle written from the method's description backs that up; on large real rasters a few cells in a million can differ, apparently from rounding near ties. Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
 - **Fast.** Rust on all cores: an exact viewshed over 2,001 × 2,001 cells takes 0.2–1.0 s on a 4-core desktop (table below). `rviewshed`, a radial sweep, takes about 1 s and 100 MB for a 1,000-cell radius on a 4-core laptop, against 8–9 s for `r.viewshed`. `Terrain.viewshed` also has an approximate fast mode.
 - **Wind-farm ZTV.** Counts how many turbine tips every cell can see, exactly, at the cost of one viewshed per tip.
 - **Hiding height**: per cell, how tall a target can be and stay hidden from every watcher.
@@ -42,7 +42,7 @@ let tall = terrain.hiding_height(&[Observer::at(20.5, 20.5)], None, Mode::Exact)
 let sun = Sun { azimuth_deg: 135.0, elevation_deg: 30.0 };
 let lit = terrain.shadow(sun, 0.0, Mode::Exact).unwrap();                         // Vec<bool>
 
-// the model GRASS r.viewshed uses, cell for cell
+// the model GRASS r.viewshed uses
 let grid = Grid::new(&z, 41, 41, gt).unwrap();
 let grass = rviewshed(&grid, 20.5, 20.5, &Options::default()).unwrap();           // Vec<bool>
 ```

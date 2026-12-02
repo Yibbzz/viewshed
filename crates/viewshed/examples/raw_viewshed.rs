@@ -4,8 +4,8 @@
 //!        [curvature 0|1] [refraction] [earth_radius]   (curvature is off unless given)
 //! Prints the computation time in seconds (excluding file I/O) on stdout.
 use std::{env, fs, time::Instant};
-use viewshed::internal::{viewshed};
-use viewshed::{Grid, Options, Surface};
+use viewshed::internal::viewshed;
+use viewshed::{rviewshed, Grid, Options};
 
 fn main() {
     let a: Vec<String> = env::args().collect();
@@ -21,16 +21,14 @@ fn main() {
     if a.len() > 12 && p(12) >= 0.0 {
         opts.max_distance = Some(p(12));
     }
-    if a.len() > 13 && a[13] == "bilinear" {
-        opts.surface = Surface::Bilinear;
-    }
+    let bilinear = a.len() > 13 && a[13] == "bilinear";
     if a.len() > 16 {
         opts.curvature = a[14] == "1";
         opts.refraction = p(15);
         opts.earth_radius = p(16);
     }
     let t = Instant::now();
-    let seen = viewshed(&grid, p(7), p(8), &opts).unwrap();
+    let seen = if bilinear { viewshed(&grid, p(7), p(8), &opts) } else { rviewshed(&grid, p(7), p(8), &opts) }.unwrap();
     println!("{}", t.elapsed().as_secs_f64());
     fs::write(&a[10], seen.iter().map(|&v| v as u8).collect::<Vec<u8>>()).unwrap();
 }

@@ -10,7 +10,8 @@
 //! the two corners that bound it as seen from the observer, with corner heights averaged from the
 //! four cells meeting there. A target cell (centre + `target_height`) is hidden when a strictly
 //! closer cell's gradient, interpolated in angle at the target's direction, is strictly steeper.
-//! The result matches GRASS 8.4 cell for cell.
+//! The result matches GRASS 8.4 on every cell of this crate's conformance suite; on large real
+//! rasters a few cells in a million can differ, apparently from rounding near ties.
 //!
 //! No-data cells (NaN) never block a view and are never visible.
 //!
@@ -32,12 +33,12 @@ mod horizon;
 mod limits;
 mod los;
 mod multi;
+mod pyramid;
 mod shadow;
 mod sky;
 mod sunpos;
 mod sweep;
 mod terrain;
-mod ztv;
 
 pub use fresnel::{Clearance, SPEED_OF_LIGHT};
 pub use shadow::Sun;
@@ -54,7 +55,6 @@ pub(crate) use multi::{cumulative_with_progress, visibility_index_with_progress}
 pub(crate) use shadow::{shadow, ShadowOptions};
 pub(crate) use sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
 pub(crate) use sunpos::sun_hours;
-pub(crate) use ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
 
 /// What [`Terrain`] is made of, for this repository's own tests and benchmarks: no stability promised.
 #[doc(hidden)]
@@ -66,7 +66,6 @@ pub mod internal {
     pub use crate::shadow::{shadow, shadow_vec, ShadowOptions};
     pub use crate::sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
     pub use crate::sunpos::{sun_hours, sun_hours_between};
-    pub use crate::ztv::{ztv, ZtvMethod, ZtvOptions, ZtvTarget};
     use crate::{Error, Grid, Options};
 
     pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
@@ -263,22 +262,6 @@ impl<'a> Grid<'a> {
     }
 }
 
-/// Which terrain model decides visibility.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Surface {
-    /// GRASS `r.viewshed`'s model (the default): each closer cell is reduced to
-    /// three gradient samples (its centre and the two corners bounding it as seen
-    /// from the observer), interpolated in angle. The observer is snapped to the
-    /// centre of its cell. Computed by a radial sweep in O(n log n).
-    #[default]
-    RViewshed,
-    /// Bilinear surface between cell centres, observer at its exact point. Exact:
-    /// each sightline is split at the patch boundaries, every segment's minimum gap
-    /// is certified from rigorous rounding-error bounds, and anything undecided is
-    /// settled in exact rational arithmetic. `max_distance` is compared exactly too.
-    Bilinear,
-}
-
 /// Viewshed settings. Heights and distances are in the raster's units (metres
 /// when `curvature` is on).
 #[derive(Debug, Clone, PartialEq)]
@@ -303,7 +286,6 @@ pub struct Options {
     /// float tangents (0 and ±45 degrees are exact). The cell whose centre is the observer
     /// has no elevation and always passes.
     pub elevation: Option<(f64, f64)>,
-    pub surface: Surface,
     /// Lower every point by the earth's curvature as seen from the observer:
     /// `d^2 / (2 R) * (1 - refraction)` at horizontal distance `d`, the usual
     /// surveying correction (as in GRASS `r.viewshed -c -r` and GDAL's `-cc`).
@@ -329,7 +311,6 @@ impl Default for Options {
             min_distance: 0.0,
             azimuth: None,
             elevation: None,
-            surface: Surface::default(),
             curvature: true,
             refraction: 0.13,
             earth_radius: MEAN_EARTH_RADIUS,
@@ -353,10 +334,7 @@ impl Options {
 /// Returns one `bool` per cell, row-major, same shape as the grid.
 pub(crate) fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
     check_options(opts)?;
-    match opts.surface {
-        Surface::RViewshed => sweep::viewshed(grid, x, y, opts),
-        Surface::Bilinear => bilinear::viewshed(grid, x, y, opts),
-    }
+    bilinear::viewshed(grid, x, y, opts)
 }
 
 /// The part of a raster one observer's viewshed can be visible in: rows `r0..r0 + rows`,
@@ -386,19 +364,17 @@ impl Window {
 
 /// [`viewshed`] restricted to the window within `max_distance`: expanding it gives
 /// `viewshed`'s answer, for the memory and (nearly) the time of the window alone. Why the
-/// answers are identical is argued at each surface's `viewshed_window`.
+/// answers are identical is argued at `bilinear::viewshed_window`.
 pub(crate) fn viewshed_window(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<(Window, Vec<bool>), Error> {
     check_options(opts)?;
-    match opts.surface {
-        Surface::RViewshed => sweep::viewshed_window(grid, x, y, opts),
-        Surface::Bilinear => bilinear::viewshed_window(grid, x, y, opts),
-    }
+    bilinear::viewshed_window(grid, x, y, opts)
 }
 
-/// The r.viewshed model: which cells GRASS `r.viewshed` says `(x, y)` sees, cell for cell.
-/// `opts.surface` is ignored. For exact line of sight, use [`Terrain::viewshed`].
+/// The r.viewshed model: which cells GRASS `r.viewshed` says `(x, y)` sees.
+/// For exact line of sight, use [`Terrain::viewshed`].
 pub fn rviewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
-    viewshed(grid, x, y, &Options { surface: Surface::RViewshed, ..opts.clone() })
+    check_options(opts)?;
+    sweep::viewshed(grid, x, y, opts)
 }
 
 /// Reverse viewshed: from which cells can the target at map position (x, y) be seen?
@@ -407,18 +383,11 @@ pub fn rviewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool
 /// top, a roof); `opts.observer_height` is the eye height above every cell. Cell
 /// (r, c) is `true` when an observer standing there sees the target: the same
 /// answer as running [`viewshed`] from that cell and reading the target's cell, for
-/// every cell, but in one call.
-///
-/// - [`Surface::Bilinear`]: a sightline is a straight segment, the blocking rule is
-///   the same in both directions, and the curvature drop (`d_a * d_b` times a
-///   constant below the chord, for distances `d_a`, `d_b` to the two ends) is
-///   symmetric too, so this is one exact viewshed from the target with the two
-///   heights swapped: O(n log n). The target stays at its exact point; observers
-///   stand at cell centres.
-/// - [`Surface::RViewshed`]: that model is not symmetric (only cells nearer the
-///   observer block), so every cell is an observer looking at the target's cell
-///   centre, as [`ztv`] does with [`ZtvMethod::Forward`]: exact for the model, at
-///   most one line of sight per cell.
+/// every cell, but in one call. A sightline is a straight segment, the blocking rule
+/// is the same in both directions, and the curvature drop (`d_a * d_b` times a
+/// constant below the chord, for distances `d_a`, `d_b` to the two ends) is symmetric
+/// too, so this is one exact viewshed from the target with the two heights swapped:
+/// O(n log n). The target stays at its exact point; observers stand at cell centres.
 ///
 /// No-data cells are `false`. Errors as for [`viewshed`], with the target in the
 /// observer's place (outside the raster, or no height data under it). The limits
@@ -429,28 +398,12 @@ pub(crate) fn reverse_viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> R
     if limits::any(opts) {
         return Err(Error::LimitsNotSupported);
     }
-    match opts.surface {
-        Surface::Bilinear => {
-            let swapped = Options {
-                observer_height: opts.target_height,
-                target_height: opts.observer_height,
-                ..opts.clone()
-            };
-            bilinear::viewshed(grid, x, y, &swapped)
-        }
-        Surface::RViewshed => {
-            let zo = ZtvOptions {
-                observer_height: opts.observer_height,
-                max_distance: opts.max_distance,
-                method: ZtvMethod::Forward,
-                curvature: opts.curvature,
-                refraction: opts.refraction,
-                earth_radius: opts.earth_radius,
-            };
-            let counts = ztv(grid, &[ZtvTarget { x, y, height: opts.target_height }], &zo)?;
-            Ok(counts.into_iter().map(|n| n > 0).collect())
-        }
-    }
+    let swapped = Options {
+        observer_height: opts.target_height,
+        target_height: opts.observer_height,
+        ..opts.clone()
+    };
+    bilinear::viewshed(grid, x, y, &swapped)
 }
 
 fn check_options(opts: &Options) -> Result<(), Error> {
@@ -483,14 +436,14 @@ mod tests {
     fn nan_options_are_errors() {
         let z = flat(0.0);
         let g = Grid::new(&z, 41, 41, GT).unwrap();
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let o = Options { max_distance: Some(f64::NAN), surface, ..Options::default() };
-            let p = [Point { x: 20.5, y: 20.5, height: 1.0 }];
-            assert_eq!(viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
-            assert_eq!(reverse_viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
-            assert_eq!(cumulative(&g, &p, &o), Err(Error::InvalidMaxDistance));
-            let o = Options { refraction: f64::NAN, surface, ..Options::default() };
-            assert_eq!(viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidCurvature));
+        let o = Options { max_distance: Some(f64::NAN), ..Options::default() };
+        let p = [Point { x: 20.5, y: 20.5, height: 1.0 }];
+        assert_eq!(reverse_viewshed(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
+        assert_eq!(cumulative(&g, &p, &o), Err(Error::InvalidMaxDistance));
+        for f in [viewshed, rviewshed] {
+            assert_eq!(f(&g, 20.5, 20.5, &o), Err(Error::InvalidMaxDistance));
+            let o = Options { refraction: f64::NAN, ..Options::default() };
+            assert_eq!(f(&g, 20.5, 20.5, &o), Err(Error::InvalidCurvature));
         }
     }
 
@@ -545,13 +498,13 @@ mod tests {
         let g = Grid::new(&z, 41, 41, GT).unwrap();
         let (h, k) = (1.6, 0.13);
         let r = (1.0 - k) * 10.5 * 10.5 / (2.0 * h);
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let opts = Options { observer_height: h, refraction: k, earth_radius: r, surface, ..Options::default() };
-            let seen = viewshed(&g, 20.5, 20.5, &opts).unwrap();
-            assert!(seen[20 * 41 + 20 + 9], "{surface:?}: within the horizon");
-            assert!(!seen[20 * 41 + 20 + 12], "{surface:?}: beyond the horizon");
+        for (name, f) in [("rviewshed", rviewshed as fn(&Grid, f64, f64, &Options) -> _), ("bilinear", viewshed)] {
+            let opts = Options { observer_height: h, refraction: k, earth_radius: r, ..Options::default() };
+            let seen = f(&g, 20.5, 20.5, &opts).unwrap();
+            assert!(seen[20 * 41 + 20 + 9], "{name}: within the horizon");
+            assert!(!seen[20 * 41 + 20 + 12], "{name}: beyond the horizon");
             let flat_earth = Options { curvature: false, ..opts };
-            assert!(viewshed(&g, 20.5, 20.5, &flat_earth).unwrap().iter().all(|&v| v));
+            assert!(f(&g, 20.5, 20.5, &flat_earth).unwrap().iter().all(|&v| v));
         }
     }
 
@@ -581,39 +534,36 @@ mod tests {
         let g = Grid::new(&z, n, n, gt).unwrap();
         let (tr, tc) = (12, 6);
         let (tx, ty) = (tc as f64 * 10.0 + 5.0, 250.0 - tr as f64 * 10.0 - 5.0);
-        for surface in [Surface::Bilinear, Surface::RViewshed] {
-            for (curvature, max_distance) in [(false, None), (true, Some(170.0))] {
-                let opts = Options {
-                    observer_height: 1.6,
-                    target_height: 12.0,
-                    surface,
-                    curvature,
-                    earth_radius: 20_000.0,
-                    max_distance,
-                    ..Options::default()
-                };
-                let rev = reverse_viewshed(&g, tx, ty, &opts).unwrap();
-                let fwd_opts = Options { observer_height: 1.6, target_height: 12.0, ..opts.clone() };
-                let (mut seen, mut checked) = (0, 0);
-                for r in 0..n {
-                    for c in 0..n {
-                        let (x, y) = (c as f64 * 10.0 + 5.0, 250.0 - r as f64 * 10.0 - 5.0);
-                        let want = match viewshed(&g, x, y, &fwd_opts) {
-                            Ok(v) => v[tr * n + tc],
-                            Err(Error::ObserverOnNoData) => {
-                                // only a no-data cell has no ground under its centre
-                                assert!(z[r * n + c].is_nan() && !rev[r * n + c]);
-                                continue;
-                            }
-                            Err(e) => panic!("{e}"),
-                        };
-                        assert_eq!(rev[r * n + c], want, "{surface:?} curvature {curvature} cell ({r}, {c})");
-                        checked += 1;
-                        seen += want as usize;
-                    }
+        for (curvature, max_distance) in [(false, None), (true, Some(170.0))] {
+            let opts = Options {
+                observer_height: 1.6,
+                target_height: 12.0,
+                curvature,
+                earth_radius: 20_000.0,
+                max_distance,
+                ..Options::default()
+            };
+            let rev = reverse_viewshed(&g, tx, ty, &opts).unwrap();
+            let fwd_opts = Options { observer_height: 1.6, target_height: 12.0, ..opts.clone() };
+            let (mut seen, mut checked) = (0, 0);
+            for r in 0..n {
+                for c in 0..n {
+                    let (x, y) = (c as f64 * 10.0 + 5.0, 250.0 - r as f64 * 10.0 - 5.0);
+                    let want = match viewshed(&g, x, y, &fwd_opts) {
+                        Ok(v) => v[tr * n + tc],
+                        Err(Error::ObserverOnNoData) => {
+                            // only a no-data cell has no ground under its centre
+                            assert!(z[r * n + c].is_nan() && !rev[r * n + c]);
+                            continue;
+                        }
+                        Err(e) => panic!("{e}"),
+                    };
+                    assert_eq!(rev[r * n + c], want, "curvature {curvature} cell ({r}, {c})");
+                    checked += 1;
+                    seen += want as usize;
                 }
-                assert!(checked > 500 && seen > 50 && seen < checked, "{surface:?}: {seen} of {checked}");
             }
+            assert!(checked > 500 && seen > 50 && seen < checked, "{seen} of {checked}");
         }
     }
 }

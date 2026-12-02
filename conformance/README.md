@@ -14,19 +14,7 @@ $PY -m pytest tests                    # the suite's own tests
 $PY -m conformance.run --quick         # ~1 min
 $PY -m conformance.run --out report.md
 $PY -m conformance.bench --grass       # single-observer speed, 1,000-cell radius
-$PY -m conformance.ztv_bench           # wind-farm ZTV, every cell an observer
-$PY -m conformance.ztv_bench --cells 401 --relief 3 --truth      # vs true visibility
-$PY -m conformance.ztv_bench --cells 401 --res 50 --relief 3 --curvature --truth
 ```
-
-## Wind-farm ZTV (`ztv_bench.py`)
-
-A synthetic landscape with turbines on a ridge, every cell an observer. It
-times both ZTV methods in the crate, *forward* (every cell looks at every blade
-tip: the definition) and *reciprocal* (one viewshed from each tip, the usual
-shortcut), and reports where they disagree. With `--truth` the landscape is a
-smooth mathematical surface, and both are compared with true visibility on it
-(each sightline sampled every 5 m in NumPy, so allow a few minutes).
 
 ## Baselines
 
@@ -102,8 +90,7 @@ separately) and the PhotoFootprint sweep (`PHOTOFOOTPRINT=/path/to/repo`).
 
 ## Golden outputs (`golden.py`, `golden.json`)
 
-Fixed scenes (single viewshed, ZTV forward and reciprocal, flat and curved,
-no-data holes) with SHA-256 hashes of their inputs and exact outputs.
+Fixed scenes (r.viewshed-model viewsheds, flat and curved) with SHA-256 hashes of their inputs and exact outputs.
 `tests/test_golden.py` fails if any output changes by a single cell, so a speed
 change can't alter results unnoticed. Record new hashes with
 `python -m conformance.golden --update` only after a change has been verified

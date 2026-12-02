@@ -324,7 +324,7 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{cumulative, reverse_viewshed, viewshed, Point, Surface};
+    use crate::{cumulative, reverse_viewshed, rviewshed, viewshed, Point};
 
     fn az(a: f64, b: f64) -> Sector {
         sector(Some((a, b))).unwrap()
@@ -356,22 +356,21 @@ mod tests {
         let z = vec![0.0; 81];
         let g = Grid::new(&z, 9, 9, [0.0, 1.0, 0.0, 9.0, 0.0, -1.0]).unwrap();
         let nan = f64::NAN;
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let base = Options { surface, ..Options::default() };
-            let mut bad = Vec::new();
-            for m in [-1.0, nan, f64::INFINITY] {
-                bad.push((Options { min_distance: m, ..base.clone() }, Error::InvalidMinDistance));
-            }
-            for a in [(nan, 0.0), (0.0, f64::INFINITY), (f64::NEG_INFINITY, f64::INFINITY)] {
-                bad.push((Options { azimuth: Some(a), ..base.clone() }, Error::InvalidAzimuthRange));
-            }
-            for e in [(10.0, -10.0), (-91.0, 0.0), (0.0, 91.0), (nan, 0.0), (0.0, nan)] {
-                bad.push((Options { elevation: Some(e), ..base.clone() }, Error::InvalidElevationRange));
-            }
-            for (o, want) in bad {
-                assert_eq!(viewshed(&g, 4.5, 4.5, &o).unwrap_err(), want);
-                assert_eq!(cumulative(&g, &[Point { x: 4.5, y: 4.5, height: 1.0 }], &o).unwrap_err(), want);
-            }
+        let base = Options::default();
+        let mut bad = Vec::new();
+        for m in [-1.0, nan, f64::INFINITY] {
+            bad.push((Options { min_distance: m, ..base.clone() }, Error::InvalidMinDistance));
+        }
+        for a in [(nan, 0.0), (0.0, f64::INFINITY), (f64::NEG_INFINITY, f64::INFINITY)] {
+            bad.push((Options { azimuth: Some(a), ..base.clone() }, Error::InvalidAzimuthRange));
+        }
+        for e in [(10.0, -10.0), (-91.0, 0.0), (0.0, 91.0), (nan, 0.0), (0.0, nan)] {
+            bad.push((Options { elevation: Some(e), ..base.clone() }, Error::InvalidElevationRange));
+        }
+        for (o, want) in bad {
+            assert_eq!(viewshed(&g, 4.5, 4.5, &o).unwrap_err(), want);
+            assert_eq!(rviewshed(&g, 4.5, 4.5, &o).unwrap_err(), want);
+            assert_eq!(cumulative(&g, &[Point { x: 4.5, y: 4.5, height: 1.0 }], &o).unwrap_err(), want);
         }
     }
 
@@ -379,30 +378,28 @@ mod tests {
     fn reverse_viewshed_refuses_limits() {
         let z = vec![0.0; 81];
         let g = Grid::new(&z, 9, 9, [0.0, 1.0, 0.0, 9.0, 0.0, -1.0]).unwrap();
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let base = Options { surface, ..Options::default() };
-            for o in [
-                Options { min_distance: 1.0, ..base.clone() },
-                Options { azimuth: Some((0.0, 360.0)), ..base.clone() },
-                Options { elevation: Some((-90.0, 90.0)), ..base.clone() },
-            ] {
-                assert_eq!(reverse_viewshed(&g, 4.5, 4.5, &o).unwrap_err(), Error::LimitsNotSupported);
-            }
-            assert!(reverse_viewshed(&g, 4.5, 4.5, &base).is_ok());
+        let base = Options::default();
+        for o in [
+            Options { min_distance: 1.0, ..base.clone() },
+            Options { azimuth: Some((0.0, 360.0)), ..base.clone() },
+            Options { elevation: Some((-90.0, 90.0)), ..base.clone() },
+        ] {
+            assert_eq!(reverse_viewshed(&g, 4.5, 4.5, &o).unwrap_err(), Error::LimitsNotSupported);
         }
+        assert!(reverse_viewshed(&g, 4.5, 4.5, &base).is_ok());
     }
 
     #[test]
     fn the_observers_own_cell() {
         let z = vec![0.0; 81];
         let g = Grid::new(&z, 9, 9, [0.0, 1.0, 0.0, 9.0, 0.0, -1.0]).unwrap();
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let o = Options { surface, azimuth: Some((90.0, 90.0)), elevation: Some((80.0, 90.0)), ..Options::default() };
-            let seen = viewshed(&g, 4.5, 4.5, &o).unwrap();
+        for f in [viewshed, rviewshed] {
+            let o = Options { azimuth: Some((90.0, 90.0)), elevation: Some((80.0, 90.0)), ..Options::default() };
+            let seen = f(&g, 4.5, 4.5, &o).unwrap();
             assert_eq!(seen.iter().filter(|&&v| v).count(), 1);
             assert!(seen[4 * 9 + 4]);
             let o = Options { min_distance: 1e-9, ..o };
-            assert!(viewshed(&g, 4.5, 4.5, &o).unwrap().iter().all(|&v| !v));
+            assert!(f(&g, 4.5, 4.5, &o).unwrap().iter().all(|&v| !v));
         }
     }
 

@@ -7,7 +7,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use viewshed::internal::{cumulative, viewshed, Point};
-use viewshed::{Grid, Options, Surface};
+use viewshed::{Grid, Options};
 
 struct Counting;
 
@@ -63,39 +63,37 @@ fn terrain(n: usize) -> Vec<f64> {
 #[test]
 fn memory_is_the_counts_plus_a_window_per_thread() {
     let threads = rayon::current_num_threads();
-    for surface in [Surface::RViewshed, Surface::Bilinear] {
-        // many small windows on a large raster
-        let n = 900;
-        let z = terrain(n);
-        let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
-        let obs: Vec<Point> = (0..40)
-            .map(|i| Point { x: 20.0 + (i * 197 % 860) as f64 + 0.3, y: 20.0 + (i * 431 % 860) as f64 + 0.7, height: 1.6 })
-            .collect();
-        let opts = Options { max_distance: Some(8.0), surface, ..Options::default() };
-        let run = || cumulative(&g, &obs, &opts).unwrap();
-        run(); // start the pool
-        let (counts, bytes) = peak(run);
-        let grid_of_counts = 4 * n * n;
-        assert!(counts.iter().any(|&k| k > 0));
-        // less than a quarter of a bool per cell of the raster for each thread
-        assert!(
-            bytes < grid_of_counts + n * n / 4 * threads.max(2),
-            "{surface:?}: peak {bytes} bytes for counts of {grid_of_counts}, {threads} threads"
-        );
+    // many small windows on a large raster
+    let n = 900;
+    let z = terrain(n);
+    let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
+    let obs: Vec<Point> = (0..40)
+        .map(|i| Point { x: 20.0 + (i * 197 % 860) as f64 + 0.3, y: 20.0 + (i * 431 % 860) as f64 + 0.7, height: 1.6 })
+        .collect();
+    let opts = Options { max_distance: Some(8.0), ..Options::default() };
+    let run = || cumulative(&g, &obs, &opts).unwrap();
+    run(); // start the pool
+    let (counts, bytes) = peak(run);
+    let grid_of_counts = 4 * n * n;
+    assert!(counts.iter().any(|&k| k > 0));
+    // less than a quarter of a bool per cell of the raster for each thread
+    assert!(
+        bytes < grid_of_counts + n * n / 4 * threads.max(2),
+        "peak {bytes} bytes for counts of {grid_of_counts}, {threads} threads"
+    );
 
-        // full-grid viewsheds: at most one per thread at a time, and one array of counts
-        let n = 200;
-        let z = terrain(n);
-        let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
-        let obs: Vec<Point> = (0..64)
-            .map(|i| Point { x: (i * 37 % n) as f64 + 0.5, y: (i * 83 % n) as f64 + 0.5, height: 1.6 })
-            .collect();
-        let opts = Options { surface, ..Options::default() };
-        let one = (0..3).map(|_| peak(|| viewshed(&g, 100.5, 100.5, &opts).unwrap()).1).max().unwrap();
-        let (_, bytes) = peak(|| cumulative(&g, &obs, &opts).unwrap());
-        assert!(
-            bytes < 4 * n * n + threads * 2 * one,
-            "{surface:?}: peak {bytes} bytes for 64 observers, {one} for one viewshed, {threads} threads"
-        );
-    }
+    // full-grid viewsheds: at most one per thread at a time, and one array of counts
+    let n = 200;
+    let z = terrain(n);
+    let g = Grid::new(&z, n, n, [0.0, 1.0, 0.0, n as f64, 0.0, -1.0]).unwrap();
+    let obs: Vec<Point> = (0..64)
+        .map(|i| Point { x: (i * 37 % n) as f64 + 0.5, y: (i * 83 % n) as f64 + 0.5, height: 1.6 })
+        .collect();
+    let opts = Options::default();
+    let one = (0..3).map(|_| peak(|| viewshed(&g, 100.5, 100.5, &opts).unwrap()).1).max().unwrap();
+    let (_, bytes) = peak(|| cumulative(&g, &obs, &opts).unwrap());
+    assert!(
+        bytes < 4 * n * n + threads * 2 * one,
+        "peak {bytes} bytes for 64 observers, {one} for one viewshed, {threads} threads"
+    );
 }

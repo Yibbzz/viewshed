@@ -42,7 +42,7 @@ use rayon::prelude::*;
 
 use crate::bilinear::{ifloor, rat};
 use crate::los::{end, end_f, End, EndF, LosOptions, Point};
-use crate::ztv::MaxPyramid;
+use crate::pyramid::MaxPyramid;
 use crate::{Error, Grid};
 
 /// The speed of light in m/s (lambda = SPEED_OF_LIGHT / frequency).

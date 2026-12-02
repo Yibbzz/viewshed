@@ -13,7 +13,7 @@
 //! If the bracket is wider than the tolerance, the stretches that matter are settled in rationals.
 
 use super::*;
-use crate::ztv::MaxPyramid;
+use crate::pyramid::MaxPyramid;
 use crate::{Observer as Watcher, Options};
 
 /// Heights within `1e-9 res + 1e-12 |h|` of the exact ones.

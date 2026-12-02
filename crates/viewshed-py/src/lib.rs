@@ -13,7 +13,7 @@ use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use ::viewshed as vs;
-use vs::{Grid, Openness, Options, SkyViewFactor, Sun, Surface};
+use vs::{Grid, Openness, Options, SkyViewFactor, Sun};
 
 fn value_error(e: vs::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -111,7 +111,6 @@ fn rviewshed_py<'py>(
         min_distance,
         azimuth,
         elevation,
-        surface: Surface::RViewshed,
         curvature,
         refraction,
         earth_radius,

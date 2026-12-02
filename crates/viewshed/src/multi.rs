@@ -13,14 +13,14 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::{bilinear, limits, viewshed_window, Error, Grid, Options, Point, Surface};
+use crate::{bilinear, limits, viewshed_window, Error, Grid, Options, Point};
 
 /// A progress callback: (observers done, observers in all) -> whether to go on.
 type Progress<'a> = &'a (dyn Fn(usize, usize) -> bool + Sync);
 
 /// For every cell, how many of `observers` see it. Each observer is a map position and
 /// its eye height above the surface (`opts.observer_height` is not used); the other
-/// settings (`target_height`, `max_distance`, the field-of-view limits, `surface`,
+/// settings (`target_height`, `max_distance`, the field-of-view limits,
 /// curvature) come from `opts` and apply to every observer.
 /// Row-major, the grid's shape; no-data cells are 0. A bad observer gives
 /// [`Error::Observer`] with its index (the lowest one, if there are several).
@@ -113,7 +113,7 @@ fn sum(grid: &Grid, observers: &[Point], cells: Option<&[(usize, usize)]>, opts:
             let o = Options { observer_height: p.height, ..opts.clone() };
             let seen = match (viewshed_window(grid, p.x, p.y, &o), cells) {
                 // a cell's centre, rounded onto the no-data beside it
-                (Err(Error::ObserverOnNoData), Some(at)) if o.surface == Surface::Bilinear => {
+                (Err(Error::ObserverOnNoData), Some(at)) => {
                     bilinear::viewshed_window_cell(grid, at[i].0, at[i].1, &o)
                 }
                 (seen, _) => seen,
@@ -239,26 +239,24 @@ mod tests {
             Point { x: 49.0, y: 1.0, height: 0.0 },
             Point { x: 25.0, y: 25.0, height: 3.0 },
         ];
-        for surface in [Surface::RViewshed, Surface::Bilinear] {
-            let opts = Options { target_height: 0.5, max_distance: Some(40.0), surface, ..Options::default() };
-            let got = cumulative(&g, &obs, &opts).unwrap();
-            let mut want = vec![0u32; n * n];
-            for p in &obs {
-                let o = Options { observer_height: p.height, ..opts.clone() };
-                for (w, v) in want.iter_mut().zip(viewshed(&g, p.x, p.y, &o).unwrap()) {
-                    *w += v as u32;
-                }
+        let opts = Options { target_height: 0.5, max_distance: Some(40.0), ..Options::default() };
+        let got = cumulative(&g, &obs, &opts).unwrap();
+        let mut want = vec![0u32; n * n];
+        for p in &obs {
+            let o = Options { observer_height: p.height, ..opts.clone() };
+            for (w, v) in want.iter_mut().zip(viewshed(&g, p.x, p.y, &o).unwrap()) {
+                *w += v as u32;
             }
-            assert_eq!(got, want, "{surface:?}");
-            assert!(got.contains(&4) && got.iter().any(|&k| k < 4));
         }
+        assert_eq!(got, want);
+        assert!(got.contains(&4) && got.iter().any(|&k| k < 4));
     }
 
     #[test]
     fn visibility_index_samples_every_stride_th_cell() {
         let (z, n) = terrain();
         let g = Grid::new(&z, n, n, [0.0, 2.0, 0.0, 50.0, 0.0, -2.0]).unwrap();
-        let opts = Options { surface: Surface::Bilinear, ..Options::default() };
+        let opts = Options::default();
         let (vi, k) = visibility_index(&g, 4, &opts).unwrap();
         assert_eq!(k, 7 * 7); // rows/cols 0, 4, ..., 24; (7, 11) isn't sampled
         let mut obs = Vec::new();
@@ -351,35 +349,32 @@ mod tests {
                 obs.push(Point { x: x0 + c * t[1], y: y0 + r * t[5], height });
             }
             let cells = rng.pick(&[0.0, 0.3, 1.0, 1.5, 2.0, 2.0f64.sqrt(), 3.0, 5.0, 50.0f64.sqrt(), 6.25, 1e5, 1e300, -5.0]);
-            for surface in [Surface::RViewshed, Surface::Bilinear] {
-                for max_distance in [Some(cells * res), None] {
-                    let opts = Options {
-                        target_height: rng.pick(&[0.0, 0.0, 1.0, 0.5]),
-                        max_distance,
-                        surface,
-                        curvature: round % 2 == 0,
-                        earth_radius: rng.pick(&[20.0, 60.0, 1e4]) * res,
-                        refraction: rng.pick(&[0.13, 0.0, 1.5]),
-                        ..Options::default()
-                    };
-                    let mut want = vec![0u32; rows * cols];
-                    let mut good = Vec::new();
-                    for p in &obs {
-                        let (window, full) = window_and_full(&g, p, &opts);
-                        assert_eq!(window, full, "round {round} {p:?} {rows}x{cols} {t:?} {opts:?}");
-                        let Ok(full) = full else { continue };
-                        good.push(*p);
-                        for (w, v) in want.iter_mut().zip(full) {
-                            *w += v as u32;
-                            seen += v as usize;
-                            hidden += !v as usize;
-                        }
-                        let o = Options { observer_height: p.height, ..opts.clone() };
-                        let (w, _) = viewshed_window(&g, p.x, p.y, &o).unwrap();
-                        smaller += (w.rows * w.cols < rows * cols) as usize;
+            for max_distance in [Some(cells * res), None] {
+                let opts = Options {
+                    target_height: rng.pick(&[0.0, 0.0, 1.0, 0.5]),
+                    max_distance,
+                    curvature: round % 2 == 0,
+                    earth_radius: rng.pick(&[20.0, 60.0, 1e4]) * res,
+                    refraction: rng.pick(&[0.13, 0.0, 1.5]),
+                    ..Options::default()
+                };
+                let mut want = vec![0u32; rows * cols];
+                let mut good = Vec::new();
+                for p in &obs {
+                    let (window, full) = window_and_full(&g, p, &opts);
+                    assert_eq!(window, full, "round {round} {p:?} {rows}x{cols} {t:?} {opts:?}");
+                    let Ok(full) = full else { continue };
+                    good.push(*p);
+                    for (w, v) in want.iter_mut().zip(full) {
+                        *w += v as u32;
+                        seen += v as usize;
+                        hidden += !v as usize;
                     }
-                    assert_eq!(cumulative(&g, &good, &opts).unwrap(), want, "round {round} {opts:?}");
+                    let o = Options { observer_height: p.height, ..opts.clone() };
+                    let (w, _) = viewshed_window(&g, p.x, p.y, &o).unwrap();
+                    smaller += (w.rows * w.cols < rows * cols) as usize;
                 }
+                assert_eq!(cumulative(&g, &good, &opts).unwrap(), want, "round {round} {opts:?}");
             }
         }
         assert!(seen > 10_000 && hidden > 10_000 && smaller > 500, "{seen} {hidden} {smaller}");
@@ -402,12 +397,10 @@ mod tests {
         let g = Grid::new(&z, n, n, [430_123.37, 0.3, 0.0, 5_412_000.71, 0.0, -0.3]).unwrap();
         let at = |r: f64, c: f64| Point { x: 430_123.37 + c * 0.3, y: 5_412_000.71 - r * 0.3, height: 2.0 };
         for p in [at(170.5, 160.5), at(160.25, 150.8), at(60.0, 290.0)] {
-            for surface in [Surface::RViewshed, Surface::Bilinear] {
-                let opts = Options { max_distance: Some(105.0 * 0.3), surface, earth_radius: 3e4, ..Options::default() };
-                let (window, full) = window_and_full(&g, &p, &opts);
-                assert_eq!(window, full, "{surface:?} {p:?}");
-                assert!(full.unwrap().iter().filter(|&&v| v).count() > 1000);
-            }
+            let opts = Options { max_distance: Some(105.0 * 0.3), earth_radius: 3e4, ..Options::default() };
+            let (window, full) = window_and_full(&g, &p, &opts);
+            assert_eq!(window, full, "{p:?}");
+            assert!(full.unwrap().iter().filter(|&&v| v).count() > 1000);
         }
     }
 
@@ -420,7 +413,7 @@ mod tests {
     fn progress_increases_to_the_total_and_changes_nothing() {
         let (z, n) = terrain();
         let g = Grid::new(&z, n, n, [0.0, 2.0, 0.0, 50.0, 0.0, -2.0]).unwrap();
-        let opts = Options { max_distance: Some(15.0), surface: Surface::Bilinear, ..Options::default() };
+        let opts = Options { max_distance: Some(15.0), ..Options::default() };
         let obs = forty();
         let calls = Mutex::new(Vec::new());
         let got = cumulative_with_progress(&g, &obs, &opts, &|done, total| {
@@ -486,7 +479,7 @@ mod tests {
     fn the_callback_may_use_the_pool_itself() {
         let (z, n) = terrain();
         let g = Grid::new(&z, n, n, [0.0, 2.0, 0.0, 50.0, 0.0, -2.0]).unwrap();
-        let opts = Options { max_distance: Some(15.0), surface: Surface::Bilinear, ..Options::default() };
+        let opts = Options { max_distance: Some(15.0), ..Options::default() };
         let obs = forty();
         let want = cumulative(&g, &obs, &opts).unwrap();
         // a callback that runs a whole cumulative (its thread may pick up the outer tasks)

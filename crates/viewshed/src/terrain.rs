@@ -4,7 +4,7 @@
 use crate::{
     bilinear, check_options, cumulative_with_progress, fresnel_clearance, horizon_map, intervisible, limits, openness, reverse_viewshed, shadow,
     sky_view_factor, sun_hours, viewshed, visibility_index_with_progress, Clearance, Error, Grid, HorizonOptions, LosOptions, Openness,
-    OpennessOptions, Options, Point, ShadowOptions, SkyOptions, SkyViewFactor, Sun, Surface, MEAN_EARTH_RADIUS,
+    OpennessOptions, Options, Point, ShadowOptions, SkyOptions, SkyViewFactor, Sun, MEAN_EARTH_RADIUS,
 };
 
 /// How an answer is found.
@@ -81,7 +81,6 @@ impl Terrain {
     pub fn viewshed(&self, from: Observer) -> Viewshed<'_> {
         let opts = Options {
             observer_height: from.height,
-            surface: Surface::Bilinear,
             curvature: self.earth.curvature,
             refraction: self.earth.refraction,
             earth_radius: self.earth.radius,
@@ -99,7 +98,6 @@ impl Terrain {
         }
         let opts = Options {
             max_distance,
-            surface: Surface::Bilinear,
             curvature: self.earth.curvature,
             refraction: self.earth.refraction,
             earth_radius: self.earth.radius,
@@ -213,7 +211,6 @@ impl Terrain {
     fn view(&self, target_height: f64) -> Options {
         Options {
             target_height,
-            surface: Surface::Bilinear,
             curvature: self.earth.curvature,
             refraction: self.earth.refraction,
             earth_radius: self.earth.radius,
@@ -317,7 +314,7 @@ mod tests {
         let t = Terrain::new(&z, 30, 40, [0.0, 2.0, 0.0, 60.0, 0.0, -2.0]).unwrap();
         let wide: Vec<f64> = z.iter().map(|&v| v as f64).collect();
         let g = Grid::new(&wide, 30, 40, [0.0, 2.0, 0.0, 60.0, 0.0, -2.0]).unwrap();
-        let o = Options { observer_height: 4.0, surface: Surface::Bilinear, ..Options::default() };
+        let o = Options { observer_height: 4.0, ..Options::default() };
         assert_eq!(t.viewshed(Observer::at(33.3, 21.0).height(4.0)).run(), viewshed(&g, 33.3, 21.0, &o));
     }
 

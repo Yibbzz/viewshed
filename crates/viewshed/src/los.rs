@@ -1,6 +1,6 @@
 //! Exact intervisibility between pairs of points (radio links, sensor pairs).
 //!
-//! Model: the bilinear surface of [`crate::Surface::Bilinear`]. Each end is a map
+//! Model: the bilinear surface of [`crate::Terrain`]. Each end is a map
 //! position plus a height above the surface there (ground from any patch containing
 //! the point). Two points see each other when the segment between them is nowhere
 //! strictly below the surface along a stretch of positive length, after lowering
@@ -23,7 +23,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 use rayon::prelude::*;
 
 use crate::bilinear::{blocked_beside_line, ground_exact, ifloor, rat};
-use crate::ztv::MaxPyramid;
+use crate::pyramid::MaxPyramid;
 use crate::{Error, Grid, MEAN_EARTH_RADIUS};
 
 const U: f64 = f64::EPSILON / 2.0;
@@ -450,7 +450,7 @@ fn segment_min(grid: &Grid, s: &ExactSeg, ta: &BigRational, tb: &BigRational) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{viewshed, Options, Surface};
+    use crate::{viewshed, Options};
 
     #[test]
     fn matches_the_bilinear_viewshed_for_targets_on_cell_centres() {
@@ -469,7 +469,7 @@ mod tests {
         for (k, &(ox, oy)) in [(31.0, 31.0), (10.3, 50.7), (2.0, 2.0), (45.0, 13.0)].iter().enumerate() {
             for curvature in [false, true] {
                 let (oh, th) = (1.0 + k as f64, [0.0, 1.5][k % 2]);
-                let opts = Options { observer_height: oh, target_height: th, surface: Surface::Bilinear, curvature, earth_radius: 900.0, ..Options::default() };
+                let opts = Options { observer_height: oh, target_height: th, curvature, earth_radius: 900.0, ..Options::default() };
                 let seen = viewshed(&g, ox, oy, &opts).unwrap();
                 let a = Point { x: ox, y: oy, height: oh };
                 let mut pairs = Vec::new();
