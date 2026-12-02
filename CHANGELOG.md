@@ -2,7 +2,7 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
-## Unreleased
+## 0.6.0 (2026-12-02)
 
 ### Added
 - `viewshed.Terrain` / `viewshed::Terrain`: a raster and its earth, checked once, with every question as a method: `viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`, `ztv`, `line_of_sight`, `hiding_height`, `fresnel_clearance`, `shadow`, `sun_hours`, `horizon`, `sky_view_factor` and `openness`. Everything is on the bilinear surface. `viewshed` also has a fast, approximate mode (`mode="fast"`); the default is exact.
@@ -104,6 +104,7 @@ First release on PyPI and crates.io.
 - Rust core on all cores; abi3 wheels for Linux (x86_64, aarch64), macOS (Intel, Apple) and Windows, Python 3.9+; no GDAL, GRASS or compiler needed.
 - Conformance suite: exact bilinear oracle, independent r.viewshed-model oracle, GRASS comparisons.
 
+[0.6.0]: https://github.com/Yibbzz/viewshed/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Yibbzz/viewshed/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Yibbzz/viewshed/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Yibbzz/viewshed/compare/v0.2.0...v0.3.0
