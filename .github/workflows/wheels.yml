@@ -32,6 +32,8 @@ jobs:
           - { os: macos-latest, target: aarch64 }
           - { os: windows-latest, target: x64 }
     runs-on: ${{ matrix.os }}
+    # macOS runners are often unavailable: a missing Mac wheel doesn't stop the release
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
       - uses: PyO3/maturin-action@v1
@@ -47,13 +49,14 @@ jobs:
 
   check:
     # Install each native wheel on the oldest and newest supported Python, with no
-    # compiler or Rust, and run the package tests against it. (The macOS Intel and
-    # Linux aarch64 wheels are built but not run: no such runners here.)
+    # compiler or Rust, and run the package tests against it. (The macOS and Linux
+    # aarch64 wheels are built but not run here: macOS runners are often unavailable.)
     needs: wheels
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.9", "3.13"]
     runs-on: ${{ matrix.os }}
     defaults:
@@ -91,10 +94,11 @@ jobs:
           path: python/dist/*.tar.gz
 
   publish-pypi:
-    # On a version tag, after every wheel installed and passed its tests. Uses PyPI
-    # Trusted Publishing (no token): add this repo/workflow/environment as a
+    # On a version tag, after the tested wheels passed: the Linux and Windows wheels and
+    # the sdist must all be there, the macOS ones are published if they were built. Uses
+    # PyPI Trusted Publishing (no token): add this repo/workflow/environment as a
     # publisher on pypi.org first.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.versions.result == 'success' && needs.check.result == 'success' && needs.sdist.result == 'success' }}
     needs: [versions, wheels, check, sdist]
     runs-on: ubuntu-latest
     environment: pypi
@@ -105,12 +109,19 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: The required files are all there
+        run: |
+          ls dist
+          for p in 'manylinux*_x86_64' 'manylinux*_aarch64' 'win_amd64'; do
+            ls dist/*-$p.whl > /dev/null || { echo "missing the $p wheel"; exit 1; }
+          done
+          ls dist/*.tar.gz > /dev/null
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   publish-crate:
     # On a version tag: the Rust crate to crates.io. Needs a CARGO_REGISTRY_TOKEN
     # secret (crates.io > Account Settings > API Tokens, scope publish-update).
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.versions.result == 'success' && needs.check.result == 'success' }}
     needs: [versions, check]
     runs-on: ubuntu-latest
     environment: crates-io
