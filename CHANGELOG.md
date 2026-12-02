@@ -22,6 +22,9 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 ### Documentation
 - 0.5.0 said the r.viewshed model matches GRASS 8.4 on every cell. That holds on the conformance suite; on large real rasters a few cells in a million can differ (apparently rounding near ties; which side is right is not established).
 
+### Known problems
+- At azimuths that are exact multiples of 45 degrees (other than the four axes), `horizon`, `shadow`, `sun_hours` and the sky functions take the direction from `sin` and `cos`, which round differently on different platforms; where a sightline runs exactly through cell corners (for example at the raster's edge), Windows and Linux can then give different answers. Also in 0.5.0. To be fixed by making those directions exact diagonals.
+
 ## 0.5.0 (2026-12-01)
 
 ### Added
