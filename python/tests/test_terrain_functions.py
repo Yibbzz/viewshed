@@ -18,6 +18,7 @@ def hills(seed, holes=0.02):
     y, x = np.mgrid[:ROWS, :COLS]
     z = sum(a * np.sin(x * fx + p) * np.cos(y * fy + q)
             for a, fx, fy, p, q in zip([9, 5, 2, 1], *rng.uniform(0.02, 0.35, (2, 4)), *rng.uniform(0, 6, (2, 4))))
+    z = np.round(z * 1024) / 1024     # the same on every platform (sines differ in the last bits)
     z[rng.random(z.shape) < holes] = np.nan
     z[18:30, 20:40] = np.where(np.isnan(z[18:30, 20:40]), 0.0, z[18:30, 20:40])
     return z
