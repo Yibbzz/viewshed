@@ -10,6 +10,7 @@ All notable changes to `viewshed` (the Rust crate and the Python package, which 
 - `Terrain.ztv` is exact on the bilinear surface: the sum of the targets' reverse viewsheds.
 
 ### Fixed
+- Exact viewshed: two of its rounding-error bounds were not proved sound and are now widened to what the proofs need (a second-order term of the gap error, and lower bounds at the very ends of direction bins). No wrong answer was found before or after; only cells reported hidden could have been affected.
 - An infinite or NaN `observer_height` or `target_height` is an error in every Python function, in every method of `Terrain`, and in the Rust viewshed functions (`viewshed`, `reverse_viewshed`, `cumulative`, `visibility_index`). In 0.5.0 an infinite one panicked on the bilinear surface (0.5.0's note on infinite heights holds for the raster's heights and for points only).
 
 ### Breaking
