@@ -2,6 +2,8 @@
 
 Nov 19, 2026 · @Nathan
 
+> **This is the original brief, kept as written; the API below is a sketch, not what shipped.** Since 0.6.0 every question is a method of `viewshed.Terrain` (`viewshed`, `cumulative`, `visibility_index`, `ztv`, ...), exact on the bilinear surface by default, and the r.viewshed model is the one function `rviewshed`. The `cell_rule` and `output` options were not built. See the [README](README.md) for the current API.
+
 ## Overview and goal
 
 Build a free, open-source Python library, written in Rust, that computes viewsheds with **true line of sight**. It should be as fast as the fast approximate tools and as accurate as the exact ones. It installs with `pip install viewshed` on any platform, with no GDAL, GRASS or compiler needed, and takes NumPy arrays in and gives NumPy arrays out.
