@@ -50,6 +50,12 @@ impl Observer {
     }
 }
 
+// The limits the exact bounds assume (Terrain::new).
+const MAX_SIDE: usize = 100_000;
+const MAX_HEIGHT: f64 = 1e7;
+const MIN_RES: f64 = 1e-6;
+const MAX_RES: f64 = 1e6;
+
 /// A raster of heights (NaN: no data), checked once and owned.
 #[derive(Debug, Clone)]
 pub struct Terrain {
@@ -62,10 +68,24 @@ pub struct Terrain {
 
 impl Terrain {
     /// `heights` row by row (`f64`, or anything that converts to it, such as `f32`), and a GDAL
-    /// geotransform. The same checks as [`Grid::new`].
+    /// geotransform. The checks of [`Grid::new`], and the limits the exact bounds assume: sides
+    /// of at most 100,000 cells ([`Error::RasterTooLarge`]), heights within ±1e7
+    /// ([`Error::HeightOutOfRange`]) and a cell size in 1e-6 ..= 1e6
+    /// ([`Error::CellSizeOutOfRange`]). Cells are taken as squares of side `|transform[1]|`
+    /// (`|transform[5]|` may differ from it by up to 1e-9 of it); the answers are exact for that.
     pub fn new<T: Copy + Into<f64>>(heights: &[T], rows: usize, cols: usize, transform: [f64; 6]) -> Result<Self, Error> {
         let z: Vec<f64> = heights.iter().map(|&v| v.into()).collect();
         Grid::new(&z, rows, cols, transform)?;
+        if rows > MAX_SIDE || cols > MAX_SIDE {
+            return Err(Error::RasterTooLarge { rows, cols });
+        }
+        if let Some(i) = z.iter().position(|v| v.abs() > MAX_HEIGHT) {
+            return Err(Error::HeightOutOfRange { row: i / cols, col: i % cols });
+        }
+        let res = transform[1].abs();
+        if !(MIN_RES..=MAX_RES).contains(&res) {
+            return Err(Error::CellSizeOutOfRange);
+        }
         Ok(Terrain { z, rows, cols, transform, earth: Earth::default() })
     }
 
@@ -307,6 +327,32 @@ impl Viewshed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The exact bounds assume sides <= 100,000 cells, |height| <= 1e7 and a cell size in
+    /// 1e-6 ..= 1e6: accepted at those limits, refused just past them.
+    #[test]
+    fn the_model_limits_are_enforced() {
+        let gt = |res: f64| [0.0, res, 0.0, 0.0, 0.0, -res];
+        assert!(Terrain::new(&vec![0.0; 100_000], 1, 100_000, gt(1.0)).is_ok());
+        assert!(Terrain::new(&vec![0.0; 100_000], 100_000, 1, gt(1.0)).is_ok());
+        assert_eq!(Terrain::new(&vec![0.0; 100_001], 1, 100_001, gt(1.0)).err(), Some(Error::RasterTooLarge { rows: 1, cols: 100_001 }));
+        assert_eq!(Terrain::new(&vec![0.0; 100_001], 100_001, 1, gt(1.0)).err(), Some(Error::RasterTooLarge { rows: 100_001, cols: 1 }));
+        let mut z = vec![1e7, -1e7, f64::NAN, 0.0];
+        assert!(Terrain::new(&z, 2, 2, gt(1.0)).is_ok());
+        for bad in [1e7 * (1.0 + f64::EPSILON), -1.5e7, 1e300] {
+            z[3] = bad;
+            assert_eq!(Terrain::new(&z, 2, 2, gt(1.0)).err(), Some(Error::HeightOutOfRange { row: 1, col: 1 }), "{bad}");
+        }
+        let z = [0.0; 4];
+        for res in [1e-6, 1e6, 30.0, 1.0 / 3600.0] {
+            assert!(Terrain::new(&z, 2, 2, gt(res)).is_ok(), "{res}");
+        }
+        for res in [1e-6 * (1.0 - f64::EPSILON), 1e-7, 1e6 * (1.0 + f64::EPSILON), 1e9] {
+            assert_eq!(Terrain::new(&z, 2, 2, gt(res)).err(), Some(Error::CellSizeOutOfRange), "{res}");
+        }
+        // the plain functions keep their own rules
+        assert!(Grid::new(&[1e9; 4], 2, 2, gt(1e7)).is_ok());
+    }
 
     #[test]
     fn exact_is_the_default_and_f32_works() {

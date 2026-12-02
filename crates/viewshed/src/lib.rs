@@ -144,6 +144,12 @@ pub enum Error {
     LimitsNotSupported,
     /// The progress callback asked to stop.
     Cancelled,
+    /// [`Terrain`]: a raster side over 100,000 cells (the exact bounds assume at most that).
+    RasterTooLarge { rows: usize, cols: usize },
+    /// [`Terrain`]: a height beyond ±1e7 (the exact bounds assume at most that).
+    HeightOutOfRange { row: usize, col: usize },
+    /// [`Terrain`]: a cell size outside 1e-6 ..= 1e6 (the exact bounds assume it inside).
+    CellSizeOutOfRange,
 }
 
 impl fmt::Display for Error {
@@ -182,6 +188,9 @@ impl fmt::Display for Error {
             Error::InvalidElevationRange => write!(f, "elevation limits must satisfy -90 <= low <= high <= 90"),
             Error::LimitsNotSupported => write!(f, "min_distance, azimuth and elevation limits are not supported for reverse viewsheds"),
             Error::Cancelled => write!(f, "cancelled"),
+            Error::RasterTooLarge { rows, cols } => write!(f, "a {rows} x {cols} raster: sides of at most 100,000 cells are supported"),
+            Error::HeightOutOfRange { row, col } => write!(f, "the height at row {row}, column {col} is beyond +-1e7 (not supported)"),
+            Error::CellSizeOutOfRange => write!(f, "the cell size must be between 1e-6 and 1e6"),
         }
     }
 }

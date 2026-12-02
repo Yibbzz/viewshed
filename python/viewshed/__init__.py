@@ -220,6 +220,10 @@ class Terrain:
     dem: 2-D heights, NaN for no data. transform: a GDAL geotransform.
     curvature, refraction, earth_radius: earth curvature correction (see module docs).
 
+    The exact answers assume sides of at most 100,000 cells, heights within +-1e7 and a cell
+    size between 1e-6 and 1e6; anything else raises ValueError. Cells are squares of side
+    |transform[1]| (|transform[5]| may differ from it by up to 1e-9 of it).
+
     Every method takes `mode`. "exact" (the default) is the answer for the bilinear surface,
     decided with error bounds and rational arithmetic. "fast" answers the same question in
     floats and from samples: some cells are wrong (mostly hidden ones shown), with no bound on

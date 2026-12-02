@@ -2652,14 +2652,38 @@ const NEAR_BINS: usize = 1024;
 struct NearTable {
     ub: Vec<f64>,
     scale: f64,
+    /// the radius below which part (b) bounds the surface, and the position pad (read by tests)
+    #[cfg_attr(not(test), allow(dead_code))]
+    delta: f64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pad: f64,
+    /// how far off the float observer sees an exact-sightline point at distance >= delta:
+    /// 1.0001 e_pos / (delta - pad) + 1e-15 >= asin(e_pos / (delta - pad)) (+inf if delta <= pad)
+    w_near: f64,
 }
 
 impl NearTable {
-    /// max of the bins' bounds over theta - widen ..= theta + widen
+    /// How far either side of theta the lookup reaches for a target direction known to
+    /// within widen; +inf when the table can't be used.
+    fn halfwidth(&self, widen: f64) -> f64 {
+        let w = widen + self.w_near;
+        // past one bin the table is too coarse to help (and the arcsine bound is loose)
+        if w <= 2.0 * std::f64::consts::PI / self.ub.len() as f64 {
+            w
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// max of the bins' bounds over theta -+ halfwidth(widen)
     fn bound(&self, theta: f64, widen: f64) -> f64 {
         let n = self.ub.len() as i64;
+        let w = self.halfwidth(widen);
+        if !w.is_finite() {
+            return f64::INFINITY;
+        }
         let ix = |t: f64| ((t + std::f64::consts::PI) * self.scale).floor() as i64;
-        (ix(theta - widen)..=ix(theta + widen))
+        (ix(theta - w)..=ix(theta + w))
             .map(|k| self.ub[k.rem_euclid(n) as usize])
             .fold(f64::NEG_INFINITY, f64::max)
     }
@@ -2788,7 +2812,9 @@ fn near_table(grid: &Grid, s: &Setup, eye: f64) -> Option<NearTable> {
                 .fold(ub_b, f64::max)
         })
         .collect();
-    Some(NearTable { ub, scale })
+    let pad = 1e-9 * res + 2.0 * e_pos; // as in ub_beyond
+    let w_near = if delta > pad { 1.0001 * e_pos / (delta - pad) + 1e-15 } else { f64::INFINITY };
+    Some(NearTable { ub, scale, delta, pad, w_near })
 }
 
 /// The cells by the sector-parallel horizon (VIEWSHED_MODE=sector). `sparse`: whole
@@ -3457,6 +3483,41 @@ mod tests {
         }
         assert!(bites > 0, "no case where the bin's own bound would be kept wrongly: the test can't tell");
         assert!(kept > 100, "{kept} lower bounds kept");
+    }
+
+    /// The near table bounds the surface within the near radius per direction bin, as seen
+    /// from the float observer. A point of the exact sightline at exact distance d >= delta is
+    /// seen from there up to asin(e_pos / (delta - pad)) off the sightline's direction, so the
+    /// lookup has to reach that much further than the target's own direction error (the
+    /// second reader's case: 30 m cells, observer near column 16,000, 1.31e-9 rad > 1e-9).
+    /// Wider than one bin, the table gives no bound.
+    #[test]
+    fn the_near_table_lookup_covers_the_observer_error() {
+        let (rows, cols) = (9usize, 32_100usize);
+        let res = 30.0;
+        let z: Vec<f64> = (0..rows * cols).map(|i| ((i * 7 + i / cols * 3) % 13) as f64 * 0.5).collect();
+        let (x0, y0) = (312_345.67, 5_123_456.78);
+        let t = [x0, res, 0.0, y0, 0.0, -res];
+        let g = Grid::new(&z, rows, cols, t).unwrap();
+        let o = Options { observer_height: 1.6, ..Options::default() };
+        // an observer near column 32,000 whose position rounds by a large fraction of an ulp
+        let (s, nt, dev) = (0..200)
+            .find_map(|k| {
+                let s = setup(&g, x0 + (32_000.0 + 0.001_37 * k as f64) * res, y0 - 4.432_1 * res, &o).unwrap();
+                let nt = near_table(&g, &s, 1.6).expect("a near table");
+                let e_pos = (s.e_ue + s.e_ve) * res;
+                let dev = (e_pos / (nt.delta - nt.pad)).asin();
+                (dev > 1e-9).then_some((s, nt, dev))
+            })
+            .expect("an observer whose deviation exceeds 1e-9");
+        assert!(s.e_ue > 0.0 && nt.delta > nt.pad);
+        for widen in [0.0, 1e-9, 3e-9] {
+            assert!(nt.halfwidth(widen) >= widen + dev, "widen {widen:e}: reaches {:e}, needs {:e}", nt.halfwidth(widen), widen + dev);
+        }
+        // wider than one bin: no bound
+        let bin = 2.0 * std::f64::consts::PI / NEAR_BINS as f64;
+        assert_eq!(nt.bound(0.3, bin), f64::INFINITY);
+        assert!(nt.bound(0.3, 0.0) < f64::INFINITY);
     }
 
     /// The shifted observer is exactly the same point, where a shifted geotransform isn't.

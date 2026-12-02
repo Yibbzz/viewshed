@@ -2,6 +2,14 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## Unreleased
+
+### Fixed
+- Exact viewshed: the table that bounds the terrain next to the observer is looked up over a direction range widened by the observer's position error (it could fall short of it with the observer tens of thousands of cells from the raster's origin). No wrong answer was found.
+
+### Changed
+- `Terrain` refuses rasters outside the limits its exact answers assume: sides over 100,000 cells (`RasterTooLarge`), heights beyond ±1e7 (`HeightOutOfRange`) and cell sizes outside 1e-6 ..= 1e6 (`CellSizeOutOfRange`); in Python, `ValueError`. Before, the guarantee lapsed there without saying so.
+
 ## 0.6.0 (2026-12-02)
 
 ### Added
