@@ -9,7 +9,7 @@
 use rayon::prelude::*;
 
 use crate::horizon::{horizon_rise_vec, HorizonOptions};
-use crate::shadow::azimuth_vector;
+use crate::shadow::{azimuth_vector, unit_azimuth};
 use crate::{Error, Grid, MEAN_EARTH_RADIUS};
 
 /// Which sky view factor.
@@ -132,7 +132,7 @@ pub fn sky_view_factor(grid: &Grid, kind: SkyViewFactor, opts: &SkyOptions) -> R
     let mut acc = vec![0.0f64; n];
     for dir in horizons(grid, opts.azimuths, &hopts)? {
         let (az, sc) = dir;
-        let (ue, un) = (az.to_radians().sin(), az.to_radians().cos());
+        let (ue, un) = unit_azimuth(az);
         for i in 0..n {
             let (se, ce) = sc[i];
             if se.is_nan() {

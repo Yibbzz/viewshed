@@ -59,7 +59,8 @@ pytestmark = pytest.mark.skipif(_bin() is None, reason="Rust toolchain not avail
 
 VECS = [(1.0, 0.0, 0.5), (0.0, -1.0, 1.0), (1.0, 1.0, 1.0), (-1.0, 1.0, 0.25), (0.8, 0.6, 0.3),
         (0.6, -0.8, 2.0), (-0.7, -0.3, 0.05), (2.0, 1.0, 1.0)]
-ANGLES = [(0.0, 10.0), (90.0, 10.0), (180.0, 30.0), (270.0, 5.0), (45.0, 15.0), (135.0, 3.0), (217.3, 20.0), (-30.0, 8.0)]
+ANGLES = [(0.0, 10.0), (90.0, 10.0), (180.0, 30.0), (270.0, 5.0), (45.0, 15.0), (135.0, 3.0), (225.0, 12.0), (315.0, 7.0),
+          (-45.0, 9.0), (405.0, 4.0), (217.3, 20.0), (-30.0, 8.0)]
 
 
 def small_cases():
@@ -103,6 +104,20 @@ def test_cardinal_vectors_exact():
     for az, (sa, ca) in ((0, (0.0, 1.0)), (90, (1.0, 0.0)), (180, (0.0, -1.0)), (270, (-1.0, 0.0)), (360, (0.0, 1.0)), (-90, (-1.0, 0.0))):
         dx, dy, dz = so.sun_vector(gt, az, 10.0)
         assert (dx, dy) == (sa, -ca)
+
+
+def test_diagonal_vectors_exact():
+    # multiples of 45 deg are exact diagonals, the same on every platform (sin/cos aren't)
+    c = math.sqrt(0.5)
+    gt = (0.0, 2.0, 0.0, 10.0, 0.0, -2.0)
+    for az, (sa, ca) in ((45, (c, c)), (135, (c, -c)), (225, (-c, -c)), (315, (-c, c)), (-45, (-c, c)), (405, (c, c))):
+        dx, dy, dz = so.sun_vector(gt, az, 10.0)
+        assert (dx, dy) == (sa, -ca)
+    if _bin():
+        z = np.zeros((3, 3))
+        for az in (45.0, 135.0, 225.0, 315.0, -1e-300, -45.0 * (1 - 2**-52)):
+            _, vec = rust(z, gt, 0.0, False, (az, 10.0))
+            assert vec == tuple(so.sun_vector(gt, az, 10.0)), (az, vec)
 
 
 def test_own_patch_inexact_zero_slope():

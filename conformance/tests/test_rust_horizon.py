@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from conformance import horizon_oracle as ho  # noqa: E402
+from conformance.shadow_oracle import unit_azimuth as so_unit  # noqa: E402
 import cases  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -109,8 +110,8 @@ def test_angles_and_nothing_ahead():
     gt = (0.0, 2.0, 0.0, 6.0, 0.0, -2.0)
     for az in (90.0, 270.0, 45.0, 200.0):
         ang = run(_bin(), z, gt, 0.0, False, ["az", num(az)])
-        r = az * math.pi / 180.0
-        dx, dy = {90.0: (1.0, 0.0), 270.0: (-1.0, 0.0)}.get(az, (math.sin(r), -math.cos(r)))
+        sa, ca = so_unit(az)
+        dx, dy = sa, -ca
         rise = run(_bin(), z, gt, 0.0, False, ["vec", num(dx), num(dy)])
         want = np.where(rise == -np.inf, -90.0, np.degrees(np.arctan(rise / (math.hypot(dx, dy) * 2.0))))
         assert np.allclose(ang, want, equal_nan=True, rtol=0, atol=1e-12)

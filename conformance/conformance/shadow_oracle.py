@@ -25,20 +25,33 @@ import numpy as np
 from .oracle import drop_factor
 
 
+# 1/sqrt(2), correctly rounded (sqrt is exact-rounded IEEE): the crate's FRAC_1_SQRT_2
+_DIAG = math.sqrt(0.5)
+_EIGHTHS = {0.0: (0.0, 1.0), 45.0: (_DIAG, _DIAG), 90.0: (1.0, 0.0), 135.0: (_DIAG, -_DIAG), 180.0: (0.0, -1.0),
+            225.0: (-_DIAG, -_DIAG), 270.0: (-1.0, 0.0), 315.0: (-_DIAG, _DIAG)}
+
+
+def unit_azimuth(azimuth):
+    """(sin, cos) of an azimuth in degrees, as the crate's azimuth_vector: at multiples of 45 deg
+    the exact axis or diagonal (sin(pi) is 1.2e-16 in floats, and sin 45 != cos 45 on glibc and
+    differs between platforms), elsewhere math.sin/cos of the radians."""
+    a = math.fmod(float(azimuth), 360.0)
+    if a < 0:
+        a += 360.0  # (a tiny negative angle rounds to 360: the crate's rem_euclid does the same)
+    if a == 360.0:
+        a = 0.0
+    if a in _EIGHTHS:
+        return _EIGHTHS[a]
+    return math.sin(math.radians(a)), math.cos(math.radians(a))
+
+
 def sun_vector(transform, azimuth, elevation):
     """(dx, dy, dz): per unit ray parameter, dx columns, dy rows, dz map units up (horizontal step
     of one cell). Azimuth clockwise from north, elevation above the horizontal, degrees."""
     if not (0.0 < elevation < 90.0):
         raise ValueError("elevation must be in (0, 90) degrees")
-    # cardinal azimuths exactly (sin(pi) is 1.2e-16 in floats: a ray a hair off the grid line);
     # the crate's Sun::direction uses the same rule, so both are exact for the same vector
-    a = math.fmod(float(azimuth), 360.0)
-    if a < 0:
-        a += 360.0
-    if a in (0.0, 90.0, 180.0, 270.0):
-        sa, ca = {0.0: (0.0, 1.0), 90.0: (1.0, 0.0), 180.0: (0.0, -1.0), 270.0: (-1.0, 0.0)}[a]
-    else:
-        sa, ca = math.sin(math.radians(a)), math.cos(math.radians(a))
+    sa, ca = unit_azimuth(azimuth)
     res = abs(transform[1])
     dx = sa * (res / transform[1])
     dy = ca * (res / transform[5])

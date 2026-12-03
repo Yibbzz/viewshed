@@ -85,8 +85,36 @@ def test_shadow(z, t, earth, sun):
 
 @pytest.mark.parametrize("kw", [{}, dict(target_height=1.5), dict(max_distance=30.0)])
 def test_horizon(z, t, earth, kw):
-    for az in (0, 44, 211.3):   # not 45: sin and cos of 45 degrees round differently by platform
+    for az in (0, 44, 211.3):   # (0.5 took 45 degrees from sin and cos: see test_diagonals_everywhere)
         same(t.horizon(az, **kw), f.horizon_map(z, GT, az, **earth, **kw))
+
+
+# Recorded on Linux (0.6.2): horizons rounded to 1e-6 degrees and shadows at the four diagonals.
+# Multiples of 45 degrees are exact diagonals, the same on every platform; with sin and cos they
+# weren't, and where a ray runs through cell corners the answers differed by up to 121 degrees.
+DIAGONALS = {
+    ('curved', 45): ('3dbebbe88e8d3716', '1d48d2d76dbde170', '0904a6b24a4bfbf3', '65d32b1a2e9f8ff4'),
+    ('curved', 135): ('765d11bf805ac4c8', '763f94e600f23632', '34dbf8ab518def25', '63f7f35f354dd438'),
+    ('curved', 225): ('d9f98e64c19c0969', '357140ad319cb38f', 'b3439fafb9248566', 'dd10d75d39f24bb5'),
+    ('curved', 315): ('ba28183fe18a2136', '0f840e20a8b6d855', 'e6c99e0ac2f1c304', '7f8214a20f8b3fe6'),
+    ('flat', 45): ('12ed9ec90a6f9ecd', '11453242c0ec8498', '95f30017a7227ac2', 'f6a2b3ab46e90c7a'),
+    ('flat', 135): ('33d66f806d6cebb4', '047441d5aba3fdf8', 'ecac674f4b2c9924', '63f7f35f354dd438'),
+    ('flat', 225): ('82bf9e6e198ec892', 'df1d73fb5d68d426', '821625287206955c', '46eebc3acceb01d9'),
+    ('flat', 315): ('1229d1255b573825', 'bef64e78bbc3faca', '5d350c78a13e41cc', 'bca2e7f586606f99'),
+}
+
+
+def _digest(a):
+    import hashlib
+    return hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()[:16]
+
+
+@pytest.mark.parametrize("name,earth", [("curved", EARTH), ("flat", dict(curvature=False))])
+def test_diagonals_everywhere(z, name, earth):
+    t = viewshed.Terrain(z, GT, **earth)
+    for az in (45, 135, 225, 315):
+        got = tuple(_digest(np.round(t.horizon(az, **kw), 6)) for kw in ({}, dict(target_height=1.5), dict(max_distance=30.0)))
+        assert got + (_digest(t.shadow(az, 7.0, target_height=1.0)),) == DIAGONALS[(name, az)], az
 
 
 @pytest.mark.parametrize("kind", ["visible_sky", "isotropic"])

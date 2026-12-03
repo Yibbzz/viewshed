@@ -66,27 +66,28 @@ impl Sun {
 }
 
 /// The horizontal direction `(dx, dy)` (columns, rows per unit ray parameter; a step of one cell)
-/// for an azimuth clockwise from north, signs from the geotransform. Cardinal azimuths are exact
-/// (sin 180 deg is 1.2e-16 in floats: a ray a hair off the grid line, while 0 deg is exactly on
-/// it); other angles through sin/cos. Exact for the resulting float vector, as the oracle's
-/// sun_vector (same rule).
+/// for an azimuth clockwise from north, signs from the geotransform, from [`unit_azimuth`]: axes
+/// and diagonals exact, other angles through sin/cos. Exact for the resulting float vector, as
+/// the oracle's sun_vector (same rule).
+/// `(sin, cos)` of an azimuth in degrees. At multiples of 45 deg the exact axis or diagonal
+/// (1/sqrt 2 correctly rounded): sin 180 deg is 1.2e-16 in floats, and sin 45 deg != cos 45 deg
+/// on glibc and differs between platforms. Elsewhere sin/cos of the radians.
+pub(crate) fn unit_azimuth(azimuth_deg: f64) -> (f64, f64) {
+    use std::f64::consts::FRAC_1_SQRT_2 as D;
+    const EIGHTHS: [(f64, f64); 8] = [(0.0, 1.0), (D, D), (1.0, 0.0), (D, -D), (0.0, -1.0), (-D, -D), (-1.0, 0.0), (-D, D)];
+    let a = azimuth_deg.rem_euclid(360.0);
+    if a % 45.0 == 0.0 {
+        return EIGHTHS[(a / 45.0) as usize % 8];
+    }
+    let r = a.to_radians();
+    (r.sin(), r.cos())
+}
+
 pub(crate) fn azimuth_vector(grid: &Grid, azimuth_deg: f64) -> Result<[f64; 2], Error> {
     if !azimuth_deg.is_finite() {
         return Err(Error::InvalidSun);
     }
-    let a = azimuth_deg.rem_euclid(360.0);
-    let (sa, ca) = if a == 0.0 {
-        (0.0, 1.0)
-    } else if a == 90.0 {
-        (1.0, 0.0)
-    } else if a == 180.0 {
-        (0.0, -1.0)
-    } else if a == 270.0 {
-        (-1.0, 0.0)
-    } else {
-        let r = a.to_radians();
-        (r.sin(), r.cos())
-    };
+    let (sa, ca) = unit_azimuth(azimuth_deg);
     let t = grid.transform;
     let res = grid.res();
     Ok([sa * (res / t[1]), ca * (res / t[5])])
@@ -863,5 +864,22 @@ impl<'a> Setup<'a> {
         }
         let _ = zt.to_f64();
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Multiples of 45 deg are exact axes and diagonals (equal components, the same everywhere).
+    #[test]
+    fn the_eighths_are_exact() {
+        let d = std::f64::consts::FRAC_1_SQRT_2;
+        for (az, want) in [(0.0, (0.0, 1.0)), (45.0, (d, d)), (135.0, (d, -d)), (225.0, (-d, -d)), (315.0, (-d, d)), (-45.0, (-d, d)),
+            (405.0, (d, d)), (-1e-300, (0.0, 1.0)), (720.0, (0.0, 1.0)), (-90.0, (-1.0, 0.0))] {
+            assert_eq!(unit_azimuth(az), want, "{az}");
+        }
+        let (s, c) = unit_azimuth(44.0);
+        assert!(s < c && (s * s + c * c - 1.0).abs() < 1e-15);
     }
 }

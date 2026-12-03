@@ -2,6 +2,11 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## Unreleased
+
+### Fixed
+- `horizon`, `shadow`, `sun_hours`, `sky_view_factor` and `openness` at azimuths that are multiples of 45 degrees: the direction is now the exact diagonal, the same on every platform. It came from `sin` and `cos`, which don't give equal components at 45 degrees and round differently on Windows and Linux; where a ray runs through cell corners (by no-data or the raster's edge), answers differed by platform, by up to 121 degrees of horizon at a few cells. Answers at those azimuths can change at such cells; they match the exact oracle for the diagonal. (The known problem listed for 0.6.0 and 0.5.0.)
+
 ## 0.6.1 (2026-12-02)
 
 ### Fixed

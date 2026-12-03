@@ -7,15 +7,12 @@ import math
 import numpy as np
 
 from . import horizon_oracle as ho
+from .shadow_oracle import unit_azimuth
 
 
 def azimuth_vector(transform, az):
-    """As shadow.rs azimuth_vector: exact sin/cos at multiples of 90 deg."""
-    a = az % 360.0
-    sc = {0.0: (0.0, 1.0), 90.0: (1.0, 0.0), 180.0: (0.0, -1.0), 270.0: (-1.0, 0.0)}.get(a)
-    if sc is None:
-        r = math.radians(a)
-        sc = (math.sin(r), math.cos(r))
+    """As shadow.rs azimuth_vector: exact axes and diagonals at multiples of 45 deg."""
+    sc = unit_azimuth(az)
     res = abs(transform[1])
     return sc[0] * (res / transform[1]), sc[1] * (res / transform[5])
 
@@ -70,7 +67,7 @@ def sky_view_factor(z, transform, kind, K, th=0.0, curvature=False, refraction=0
     grad = gradient(z, res, math.copysign(1.0, transform[1]), math.copysign(1.0, transform[5])) if kind == "iso" else None
     acc = np.zeros((rows, cols))
     for az, rise, scale in _rises(z, transform, K, th, curvature, refraction, earth_radius, max_dist):
-        ue, un = math.sin(math.radians(az)), math.cos(math.radians(az))
+        ue, un = unit_azimuth(az)
         for r in range(rows):
             for c in range(cols):
                 se, ce = _sincos(rise[r, c], scale)
