@@ -2,7 +2,7 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
-## Unreleased
+## 0.6.3 (2026-12-06)
 
 ### Fixed
 - Every certified error bound (exact viewshed, horizon maps, shadows, line of sight, Fresnel clearance, hiding heights and field-of-view limits) now carries an absolute floor of 1e-300. A floating-point product can underflow when a height meets a tiny geometric factor (a sightline parameter, a position within a cell, an observer offset from a cell line), and no relative bound covers that; anything within the floor goes to the exact fallback. No wrong answer was found; the gap was at the 1e-320 scale.
