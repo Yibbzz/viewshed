@@ -37,6 +37,7 @@ from fractions import Fraction
 
 U = 2.0 ** -53
 INFL = 1 + 64 * U
+FLOOR = 1e-300  # absolute floor on every bound: products can underflow (as bilinear.rs)
 G3 = 3 * U / (1 - 3 * U)
 G4 = 4 * U / (1 - 4 * U)
 G12 = 12 * U / (1 - 12 * U)
@@ -124,14 +125,14 @@ def make_cell(ue, ve, ze, e_ue, e_ve, e_ze, th, drop, res, z_rc, r, c):
     it, each with a bound on its distance from the exact value."""
     du = c - ue
     dv = r - ve
-    e_du = INFL * (abs(two_sum_err(c, -ue, du)) + e_ue)
-    e_dv = INFL * (abs(two_sum_err(r, -ve, dv)) + e_ve)
+    e_du = INFL * (abs(two_sum_err(c, -ue, du)) + e_ue + FLOOR)
+    e_dv = INFL * (abs(two_sum_err(r, -ve, dv)) + e_ve + FLOOR)
     bend = drop * (du * du + dv * dv) * res * res
     e_s = 2 * abs(du) * e_du + e_du * e_du + 2 * abs(dv) * e_dv + e_dv * e_dv
-    e_bend = INFL * (6 * U * abs(bend) + abs(drop) * res * res * e_s * (1 + 8 * U))
+    e_bend = INFL * (6 * U * abs(bend) + abs(drop) * res * res * e_s * (1 + 8 * U) + FLOOR)
     dz = z_rc - bend + th - ze
     e_dz = INFL * (3 * U * (abs(z_rc) + abs(bend) + abs(th) + abs(ze)) * (1 + 4 * U)
-                   + e_bend + e_ze)
+                   + e_bend + e_ze + FLOOR)
     # a float crossing t = fl(fl(k - p0) / d) against (k - p0*) / d*
     delta = 0.0
     for d, e_p, e_d in ((du, e_ue, e_du), (dv, e_ve, e_dv)):
@@ -188,9 +189,9 @@ def coord_errors(cell, c0, r0, t):
     """Bounds on the errors of the patch coordinates tc = ue + t du - c0 and tr at t."""
     at = abs(t)
     e_tc = (3 * U * (abs(cell.ue) + abs(t * cell.du) + abs(c0)) * (1 + 4 * U)
-            + cell.e_ue + at * cell.e_du)
+            + cell.e_ue + at * cell.e_du + FLOOR)
     e_tr = (3 * U * (abs(cell.ve) + abs(t * cell.dv) + abs(r0)) * (1 + 4 * U)
-            + cell.e_ve + at * cell.e_dv)
+            + cell.e_ve + at * cell.e_dv + FLOOR)
     return e_tc, e_tr
 
 
@@ -212,7 +213,7 @@ def gap_and_error(cell, z00, z01, z10, z11, c0, r0, t):
     e3m = abs(z00 - z01 - z10 + z11) + G3 * (abs(z00) + abs(z01) + abs(z10) + abs(z11))
     pert = (dbc * e_tc + dbr * e_tr + e3m * e_tc * e_tr) * (1 + 8 * U)
     err = INFL * (G12 * (abs(cell.ze) + at * abs(cell.dz) + b_abs + abs(cell.bend) * t * t)
-                  + pert + cell.e_ze + at * cell.e_dz + t * t * cell.e_bend)
+                  + pert + cell.e_ze + at * cell.e_dz + t * t * cell.e_bend + FLOOR)
     return g, err, e_tc, e_tr
 
 
@@ -236,10 +237,10 @@ def derivatives(cell, z00, z01, z10, z11, c0, r0, ta, e_tc, e_tr):
                    + e_e3 * (abs(tca * dv) + abs(trb * du))
                    + e3m * (e_tc * abs(dv) + abs(tca) * cell.e_dv + e_tc * cell.e_dv
                             + e_tr * abs(du) + abs(trb) * cell.e_du + e_tr * cell.e_du)
-                   + 2 * abs(ta) * cell.e_bend) * (1 + 8 * U)
+                   + 2 * abs(ta) * cell.e_bend + FLOOR) * (1 + 8 * U)
     e_g2 = INFL * (G4 * (e3a * abs(du * dv) + abs(bend)) + e_e3 * abs(du * dv)
                    + e3m * (abs(du) * cell.e_dv + abs(dv) * cell.e_du + cell.e_du * cell.e_dv)
-                   + cell.e_bend) * (1 + 8 * U)
+                   + cell.e_bend + FLOOR) * (1 + 8 * U)
     return g1, e_g1, g2, e_g2
 
 

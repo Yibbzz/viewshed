@@ -12,6 +12,7 @@
 //! that a bound from the highest cell around them puts below what is already needed are skipped.
 //! If the bracket is wider than the tolerance, the stretches that matter are settled in rationals.
 
+use crate::bilinear::FLOOR;
 use super::*;
 use crate::pyramid::MaxPyramid;
 use crate::{Observer as Watcher, Options};
@@ -64,7 +65,7 @@ struct Line<'a> {
 
 /// Bound on the error of g2 = e3 du dv - bend (its bend part is counted with g1's).
 fn e_g2(d01: f64, d10: f64, zabs: f64, steep: f64, cells: f64, ep: f64) -> f64 {
-    8.0 * U * (zabs + d01.abs() + d10.abs()) * cells * cells + 2.0 * steep * ep * (1.0 + cells)
+    8.0 * U * (zabs + d01.abs() + d10.abs()) * cells * cells + 2.0 * steep * ep * (1.0 + cells) + FLOOR
 }
 
 impl Line<'_> {
@@ -74,7 +75,7 @@ impl Line<'_> {
         let (du, dv) = (c as f64 - s.ue, r as f64 - s.ve);
         let coord = s.ue.abs() + s.ve.abs() + du.abs() + dv.abs() + 2.0;
         // positions on the line are within this of the exact ones (cells, along either axis)
-        let ep = 8.0 * U * coord + 2.0 * (s.e_ue + s.e_ve);
+        let ep = 8.0 * U * coord + 2.0 * (s.e_ue + s.e_ve) + FLOOR;
         let exact_du = self.whole_u && s.e_ue == 0.0;
         let exact_dv = self.whole_v && s.e_ve == 0.0;
         if exact_du && exact_dv && du == 0.0 && dv == 0.0 {
@@ -83,9 +84,9 @@ impl Line<'_> {
         let (zt, ze) = (grid.at(r as usize, c as usize), s.ze);
         let d2 = (du * du + dv * dv) * s.res * s.res;
         let bend = s.drop * d2;
-        let e_bend = 16.0 * U * bend.abs() + 4.0 * s.drop.abs() * s.res * s.res * (du.abs() + dv.abs() + ep) * ep;
+        let e_bend = 16.0 * U * bend.abs() + 4.0 * s.drop.abs() * s.res * s.res * (du.abs() + dv.abs() + ep) * ep + FLOOR;
         let fall = zt - bend - ze;
-        let e_fall = 4.0 * U * (zt.abs() + bend.abs() + ze.abs()) + s.e_ze + e_bend;
+        let e_fall = 4.0 * U * (zt.abs() + bend.abs() + ze.abs()) + s.e_ze + e_bend + FLOOR;
         let cells = du.abs() + dv.abs();
         let (mut lo, mut hi) = (0.0f64, 0.0f64);
         let mut open: Vec<(f64, f64, f64)> = Vec::new(); // (t0, t1, its upper bound)
@@ -101,7 +102,7 @@ impl Line<'_> {
             if top == f64::NEG_INFINITY {
                 continue; // no surface
             }
-            let rise = top - ze + s.e_ze + 4.0 * U * (top.abs() + ze.abs());
+            let rise = top - ze + s.e_ze + 4.0 * U * (top.abs() + ze.abs()) + FLOOR;
             let over = if rise > 0.0 { rise / t0 } else { rise / t1 };
             let bound = over - fall - (bend * t0).min(bend * t1);
             if bound + e_fall + e_bend + 1e-14 * (over.abs() + fall.abs() + bend.abs()) <= lo {
@@ -159,7 +160,7 @@ impl Line<'_> {
                     let (tc, tr) = (s.ue + a * du - c0 as f64, s.ve + a * dv - r0 as f64);
                     let g1 = d01 * du + d10 * dv + e3 * (tc * dv + tr * du) - fall - 2.0 * bend * a;
                     let g2 = e3 * du * dv - bend;
-                    let e_g1 = e_fall + 2.0 * e_bend + 32.0 * U * zabs * (1.0 + cells) + 2.0 * steep * ep * (1.0 + cells) + 16.0 * U * (bend.abs() + fall.abs());
+                    let e_g1 = e_fall + 2.0 * e_bend + 32.0 * U * zabs * (1.0 + cells) + 2.0 * steep * ep * (1.0 + cells) + 16.0 * U * (bend.abs() + fall.abs()) + FLOOR;
                     let (ia, ib) = wide(-ep);
                     let (ia, ib) = (ia.max(t0), ib.min(t1));
                     let sure = |o: f64, k: i64, whole: bool| {
@@ -175,7 +176,7 @@ impl Line<'_> {
                     if a == 0.0 && sure(s.ue, c0, exact_du) && sure(s.ve, r0, exact_dv) {
                         // from the eye: N(0) is exactly minus its height
                         let f = |t: f64| g1 + g2 * t - if self.eye == 0.0 { 0.0 } else { self.eye / t };
-                        let err = |t: f64| e_g1 + 32.0 * U * (zabs * cells * (1.0 + cells) * t + g1.abs() + (g2 * t).abs()) + e_g2(d01, d10, zabs, steep, cells, ep) * t + 8.0 * U * self.eye / t;
+                        let err = |t: f64| e_g1 + 32.0 * U * (zabs * cells * (1.0 + cells) * t + g1.abs() + (g2 * t).abs()) + e_g2(d01, d10, zabs, steep, cells, ep) * t + 8.0 * U * self.eye / t + FLOOR;
                         let mut best = f(tb) + err(tb);
                         if self.eye == 0.0 {
                             best = best.max(g1 + err(0.0f64.max(tb * 1e-12)));
@@ -203,18 +204,18 @@ impl Line<'_> {
                         ub = f64::INFINITY;
                     } else {
                         let g0 = p.z00 + d01 * tc + d10 * tr + e3 * tc * tr - ze - a * fall - bend * a * a;
-                        let e_n = steep * ep + 32.0 * U * (zabs + ze.abs() + (a * fall).abs() + bend.abs()) + s.e_ze + tb * e_fall + e_bend;
+                        let e_n = steep * ep + 32.0 * U * (zabs + ze.abs() + (a * fall).abs() + bend.abs()) + s.e_ze + tb * e_fall + e_bend + FLOOR;
                         let n = |t: f64| g0 + (t - a) * (g1 + (t - a) * g2);
                         let f = |t: f64| n(t) / t;
                         // (t - a is at most a patch long, so the terms' roundings are those of the heights)
-                        let err = |t: f64| (e_n + 8.0 * U * (g0.abs() + ((t - a) * g1).abs() + ((t - a) * (t - a) * g2).abs())) / t * (1.0 + 4.0 * U);
+                        let err = |t: f64| (e_n + 8.0 * U * (g0.abs() + ((t - a) * g1).abs() + ((t - a) * (t - a) * g2).abs()) + FLOOR) / t * (1.0 + 4.0 * U);
                         let e = err(a).max(err(tb));
                         let mut best = f(a).max(f(tb)) + e;
                         // f'' = 2 n0 / t^3: convex if n0 >= 0 (the ends decide), concave otherwise (below any tangent)
-                        let (n0, e_n0) = (g0 - a * (g1 - a * g2), 8.0 * U * (g0.abs() + (a * g1).abs() + (a * a * g2).abs()));
+                        let (n0, e_n0) = (g0 - a * (g1 - a * g2), 8.0 * U * (g0.abs() + (a * g1).abs() + (a * a * g2).abs()) + FLOOR);
                         let t = if n0 < 0.0 && g2 < 0.0 { (n0 / g2).sqrt().clamp(a, tb) } else { 0.5 * (a + tb) };
                         let slope = (g1 + 2.0 * (t - a) * g2 - f(t)) / t;
-                        let e_slope = (e_g1 + e + 8.0 * U * (g1.abs() + ((t - a) * g2).abs() + f(t).abs())) / t;
+                        let e_slope = (e_g1 + e + 8.0 * U * (g1.abs() + ((t - a) * g2).abs() + f(t).abs()) + FLOOR) / t;
                         let w = (t - a).max(tb - t);
                         let touch = f(t) + e + (slope.max(0.0) * (tb - t)).max((-slope).max(0.0) * (t - a)) + e_slope * w;
                         if n0 < e_n0 + 1e-9 * g0.abs() + e_n {

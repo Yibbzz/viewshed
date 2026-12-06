@@ -20,6 +20,7 @@
 //!    bound reaches `g_T` are decided on T's own ray (a quadratic in `s`, no square root), with
 //!    certified rounding bounds; ties go to exact rational arithmetic for that cell.
 
+use crate::bilinear::FLOOR;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{ToPrimitive, Zero};
@@ -265,7 +266,7 @@ impl<'a> Setup<'a> {
         for (ex, ey) in [(z01 - z00, z10 - z00), (z01 - z00, z11 - z01), (z11 - z10, z10 - z00), (z11 - z10, z11 - z01)] {
             let v = ex * dx + ey * dy;
             // differences of floats (1 rounding each), products, one sum: well within ERR
-            m = m.max(up(v + ERR * ((ex * dx).abs() + (ey * dy).abs()) + ERR * (dx.abs() + dy.abs()) * (z00.abs() + z01.abs() + z10.abs() + z11.abs())));
+            m = m.max(up(v + ERR * ((ex * dx).abs() + (ey * dy).abs()) + ERR * (dx.abs() + dy.abs()) * (z00.abs() + z01.abs() + z10.abs() + z11.abs()) + FLOOR));
         }
         m
     }
@@ -379,7 +380,7 @@ impl<'a> Setup<'a> {
             let (u, v) = ((c0 + dc) as f64, (r0 + dr) as f64);
             let a = self.a_of(u, v);
             let t = self.lam * a;
-            g = g.max(up(zc[j] - t + ERR * (zc[j].abs() + t.abs() + (u * self.dx).abs() * self.lam.abs() + (v * self.dy).abs() * self.lam.abs())));
+            g = g.max(up(zc[j] - t + ERR * (zc[j].abs() + t.abs() + (u * self.dx).abs() * self.lam.abs() + (v * self.dy).abs() * self.lam.abs()) + FLOOR));
         }
         g
     }
@@ -418,11 +419,11 @@ impl<'a> Setup<'a> {
         let qb = (z01 - z00) * dx + (z10 - z00) * dy + e3 * (u0 * dy + v0 * dx) - self.dz;
         let zt = self.at(r, c) + self.th;
         let qc = if own { -self.th } else { z00 + (z01 - z00) * u0 + (z10 - z00) * v0 + e3 * u0 * v0 - zt };
-        let ea = ERR * (zs * (dx * dy).abs() + curv);
-        let eb = ERR * (zs * (dx.abs() + dy.abs()) * (1.0 + u0.abs() + v0.abs()) + self.dz.abs());
-        let ec = if own { 0.0 } else { ERR * (zs * (1.0 + u0.abs()) * (1.0 + v0.abs()) + zt.abs()) };
+        let ea = ERR * (zs * (dx * dy).abs() + curv) + FLOOR;
+        let eb = ERR * (zs * (dx.abs() + dy.abs()) * (1.0 + u0.abs() + v0.abs()) + self.dz.abs()) + FLOOR;
+        let ec = if own { 0.0 } else { ERR * (zs * (1.0 + u0.abs()) * (1.0 + v0.abs()) + zt.abs()) } + FLOOR;
         // error of the evaluated polynomial at s (coefficient errors + evaluation rounding)
-        let eq = |s: f64| ea * s * s + eb * s + ec + ERR * (qa.abs() * s * s + qb.abs() * s + qc.abs());
+        let eq = |s: f64| ea * s * s + eb * s + ec + ERR * (qa.abs() * s * s + qb.abs() * s + qc.abs()) + FLOOR;
         let q = |s: f64| (qa * s + qb) * s + qc;
         if s2 - s1 <= es {
             // near-degenerate: a point or a sliver; a tie if its value could be above
@@ -442,7 +443,7 @@ impl<'a> Setup<'a> {
             let sv = -qb / (2.0 * qa);
             if lo < sv && sv < hi {
                 let m = qc - qb * qb / (4.0 * qa);
-                let em = ec + sv.abs() * eb + sv * sv * ea + ERR * (qc.abs() + (qb * qb / (4.0 * qa)).abs());
+                let em = ec + sv.abs() * eb + sv * sv * ea + ERR * (qc.abs() + (qb * qb / (4.0 * qa)).abs()) + FLOOR;
                 ub = ub.max(m + em);
                 vertex = Some(sv);
             }
@@ -693,7 +694,7 @@ impl<'a> Setup<'a> {
             let zt = self.grid.z[i as usize] + self.th;
             let at = self.a_of(c as f64, r as f64);
             let gt = zt - self.lam * at;
-            let egt = ERR * (zt.abs() + (self.lam * at).abs() + self.lam.abs() * ((c as f64 * self.dx).abs() + (r as f64 * self.dy).abs()));
+            let egt = ERR * (zt.abs() + (self.lam * at).abs() + self.lam.abs() * ((c as f64 * self.dx).abs() + (r as f64 * self.dy).abs())) + FLOOR;
             let thr = down(gt - egt);
             // local stretch: the slope lemma certifies it without the walk where the terrain
             // ahead is no steeper than the sun (the walk decides the rest)

@@ -26,6 +26,7 @@ use num_rational::BigRational;
 use num_traits::{Signed, Zero};
 use rayon::prelude::*;
 
+use crate::bilinear::FLOOR;
 use crate::shadow::{azimuth_vector, down, up, C0, ERR, U};
 use crate::{Error, Grid, MEAN_EARTH_RADIUS};
 
@@ -312,33 +313,33 @@ impl<'a> H<'a> {
             let cs = self.curv * s * s;
             let n = b - base - cs;
             let epos = ERR * (u0.abs() + (s * dx).abs() + v0.abs() + (s * dy).abs());
-            let e = gb * epos + ERR * (zs * 4.0 + b.abs() + base.abs() + cs.abs() + zt.abs());
+            let e = gb * epos + ERR * (zs * 4.0 + b.abs() + base.abs() + cs.abs() + zt.abs()) + FLOOR;
             (n, e)
         };
         let f_at = |s: f64| -> (f64, f64) {
             let (n, e) = n_at(s);
             let f = n / s;
-            (f, e / s + ERR * f.abs())
+            (f, e / s + ERR * f.abs() + FLOOR)
         };
         // f'(s) = (N'(s) s - N(s)) / s^2 with N'(s) = (g01 + e3 v') dx + (g10 + e3 u') dy - 2 curv s
         let fp_at = |s: f64| -> (f64, f64) {
             let (up_, vp) = (u0 + s * dx, v0 + s * dy);
             let np = (g01 + e3 * vp) * dx + (g10 + e3 * up_) * dy - 2.0 * self.curv * s;
-            let enp = ERR * (gb * (dx.abs() + dy.abs()) * (1.0 + up_.abs() + vp.abs()) + self.curv * s.abs());
+            let enp = ERR * (gb * (dx.abs() + dy.abs()) * (1.0 + up_.abs() + vp.abs()) + self.curv * s.abs()) + FLOOR;
             let (n, en) = n_at(s);
             let fp = (np * s - n) / (s * s);
-            (fp, (enp * s + en) / (s * s) + ERR * fp.abs())
+            (fp, (enp * s + en) / (s * s) + ERR * fp.abs() + FLOOR)
         };
         // the slope at T on an own patch (the s -> 0 limit when th = 0): u0, v0 in {0, 1}
         let b0 = g01 * dx + g10 * dy + e3 * (u0 * dy + v0 * dx);
-        let eb0 = ERR * zs * (dx.abs() + dy.abs()) * 3.0;
+        let eb0 = ERR * zs * (dx.abs() + dy.abs()) * 3.0 + FLOOR;
         let lim0 = own && self.th == 0.0;
         if lim0 && s1 == 0.0 {
             // T's own patch, th = 0: N(s) = (A s + b0) s exactly (C = 0), so f = b0 + A s is linear on
             // (0, s2]: sup = max(b0, b0 + A s2), evaluated directly (N(s) / s near s = 0 would divide a
             // rounding error by s)
             let al = e3 * dx * dy - self.curv;
-            let ea = ERR * (e3.abs() * (dx * dy).abs() + self.curv);
+            let ea = ERR * (e3.abs() * (dx * dy).abs() + self.curv) + FLOOR;
             let hi_e = s2_hi;
             let vhi = up((b0 + eb0).max(b0 + al * hi_e + eb0 + ea * hi_e + ERR * (al * hi_e).abs()));
             if s2_lo <= 3.0 * es {
@@ -414,7 +415,7 @@ impl<'a> H<'a> {
                 };
                 // rounding of the lines' values, and of t: min of the lines is (m1 - m2)-Lipschitz
                 // in t, and |t error| (m1 - m2) <= 4U (|f1| + |f2| + |m2| w) + 4U (m1 - m2) w
-                let slack = ERR * (f1.abs() + f2.abs() + (m1.abs() + m2.abs()) * w);
+                let slack = ERR * (f1.abs() + f2.abs() + (m1.abs() + m2.abs()) * w) + FLOOR;
                 interior = interior.min(up(best + slack));
             }
             if interior < f64::INFINITY {
@@ -584,7 +585,7 @@ impl<'a> H<'a> {
             e.pts.sort_by(|x, y| x.0.total_cmp(&y.0));
         }
         // fl(l) error e_l, fl(l - l_mid) <= U |lt|, product and difference rounding
-        let e_beta = if beta == 0.0 { 0.0 } else { up(beta.abs() * (self.e_l + 2.0 * U * tmax) + 4.0 * U * (zabs + beta.abs() * tmax)) };
+        let e_beta = if beta == 0.0 { 0.0 } else { up(beta.abs() * (self.e_l + 2.0 * U * tmax) + 4.0 * U * (zabs + beta.abs() * tmax) + FLOOR) };
         // magnitude of stored hull values, for the rounding margins (never below the raster's)
         let zm = self.zmax.max(up(zabs + beta.abs() * tmax + e_beta + self.th.abs()));
         ents.sort_unstable_by(|x, y| y.amin.total_cmp(&x.amin));
@@ -623,7 +624,7 @@ impl<'a> H<'a> {
             if hr[nd].1 > hr[nd].0 {
                 // + 16 U Zmax: kept vertices are concave only up to the orientation test's rounding,
                 // so a child's envelope can exceed this node's by that much between measured points
-                dd[nd] = up(deficit(&merged, &hpts[st..]) + dd[2 * nd].max(dd[2 * nd + 1]) + 16.0 * U * zm);
+                dd[nd] = up(deficit(&merged, &hpts[st..]) + dd[2 * nd].max(dd[2 * nd + 1]) + 16.0 * U * zm + FLOOR);
             }
         }
         // targets: a-cut key a_T + C0 L^2 (rounded up), descending
@@ -651,7 +652,7 @@ impl<'a> H<'a> {
             if self.cut {
                 let at = self.a_of(c as f64, r as f64);
                 // a on T's ray = a_T + s L^2; fl(a_T) within e_a, fl(L^2) rel. 2U
-                let far = up(at + up(self.smax_hi * self.l2 * (1.0 + 4.0 * U)) + self.e_a + ERR * at.abs());
+                let far = up(at + up(self.smax_hi * self.l2 * (1.0 + 4.0 * U)) + self.e_a + ERR * at.abs() + FLOOR);
                 while j0 > 0 && ents[j0 - 1].amin <= far {
                     j0 -= 1;
                 }
@@ -691,7 +692,7 @@ impl<'a> H<'a> {
             // (fl(l_T) error e_l; fl(l_T - l_mid) and the product: <= 2U |lt_T| |beta| + U |bt|)
             let lt_t = self.l_of(c as f64, r as f64) - lmid;
             let bt = beta * lt_t;
-            let e_bt = if beta == 0.0 { 0.0 } else { up(beta.abs() * (self.e_l + 4.0 * U * lt_t.abs()) + 4.0 * U * bt.abs()) };
+            let e_bt = if beta == 0.0 { 0.0 } else { up(beta.abs() * (self.e_l + 4.0 * U * lt_t.abs()) + 4.0 * U * bt.abs() + FLOOR) };
             if jj > 0 {
                 // per-lo quantities, recomputed only when lo rises (not per node visit)
                 let mut lo_c = f64::NAN;
@@ -712,7 +713,7 @@ impl<'a> H<'a> {
                             // lam' with L^2 lam' <= t (fl(L^2) has rel. error <= 2U)
                             lp = if t >= 0.0 { down(t / (self.l2 * (1.0 + 4.0 * U))) } else { down(t / (self.l2 * (1.0 - 4.0 * U))) };
                             mg = up(self.margin(lp, zm) + e_beta);
-                            rhs = down(zt - lp * at - bt - ERR * (zt.abs() + (lp * at).abs() + bt.abs()) - lp.abs() * self.e_a - e_bt);
+                            rhs = down(zt - lp * at - bt - ERR * (zt.abs() + (lp * at).abs() + bt.abs()) - lp.abs() * self.e_a - e_bt - FLOOR);
                         }
                         let bound = up(hull_max(&hpts[hr[nd].0..hr[nd].1], lp) + dd[nd] + mg);
                         if bound < rhs {
@@ -752,7 +753,7 @@ impl<'a> H<'a> {
     /// Margin for a hull query at slope lp (rigour note sec. 3).
     #[inline]
     fn margin(&self, lp: f64, zm: f64) -> f64 {
-        64.0 * U * (zm + lp.abs() * self.amax) + lp.abs() * self.e_a
+        64.0 * U * (zm + lp.abs() * self.amax) + lp.abs() * self.e_a + FLOOR
     }
 
     /// VIEWSHED_HORIZON_CHECK: every patch under a pruned node has a certified lower bound <= lo
@@ -1037,12 +1038,12 @@ impl<'a> H<'a> {
         let b = z00 + g01 * up_ + g10 * vp + e3 * up_ * vp;
         let cs = self.curv * s * s;
         let n = b - base - cs;
-        let en = gb * ERR * (u0.abs() + (s * dx).abs() + v0.abs() + (s * dy).abs()) + ERR * (zs * 4.0 + b.abs() + base.abs() + cs.abs() + zt.abs());
+        let en = gb * ERR * (u0.abs() + (s * dx).abs() + v0.abs() + (s * dy).abs()) + ERR * (zs * 4.0 + b.abs() + base.abs() + cs.abs() + zt.abs()) + FLOOR;
         let f = n / s;
         let np = (g01 + e3 * vp) * dx + (g10 + e3 * up_) * dy - 2.0 * self.curv * s;
         let fp = ((np * s - n) / (s * s)).abs() + (gb * (dx.abs() + dy.abs()) * 3.0 + self.curv * s) / s + en / (s * s);
         let ds = 2.0 * U * s.abs() + 4.0 * U * s.abs() + f64::MIN_POSITIVE;
-        down(f - en / s - ERR * f.abs() - fp * ds)
+        down(f - en / s - ERR * f.abs() - fp * ds - FLOOR)
     }
 
 }
@@ -1100,7 +1101,7 @@ fn deficit(pts: &[(f64, f64)], hull: &[(f64, f64)]) -> f64 {
             }
         };
         let (q0, q1) = (hull[k], hull[(k + 1).min(hull.len() - 1)]);
-        let err = 8.0 * U * (z.abs() + q0.1.abs() + q1.1.abs() + (q1.1 - q0.1).abs());
+        let err = 8.0 * U * (z.abs() + q0.1.abs() + q1.1.abs() + (q1.1 - q0.1).abs()) + FLOOR;
         d = d.max(z - env + err);
     }
     up(d.max(0.0))

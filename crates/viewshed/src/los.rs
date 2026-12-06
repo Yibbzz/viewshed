@@ -17,6 +17,7 @@
 //! in exact rational arithmetic, piece by piece, as the conformance oracle does
 //! (`oracle.line_of_sight`). So every answer is the exact one.
 
+use crate::bilinear::FLOOR;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
@@ -145,13 +146,13 @@ pub(crate) fn end_f(grid: &Grid, p: &Point, pair: usize) -> Result<EndF, Error> 
         let gu = (z01 - z00).abs().max((z11 - z10).abs());
         let gv = (z10 - z00).abs().max((z11 - z01).abs());
         let zmax = z00.abs().max(z01.abs()).max(z10.abs()).max(z11.abs());
-        let err = 5.0 * U * (gu * (u.abs() + 1.0) + gv * (v.abs() + 1.0)) + 8.0 * U * (zmax + p.height);
+        let err = 5.0 * U * (gu * (u.abs() + 1.0) + gv * (v.abs() + 1.0)) + 8.0 * U * (zmax + p.height) + FLOOR;
         return Ok((u, v, ground + p.height, err));
     }
     let e = end(grid, p, pair)?;
     let f = |q: &BigRational| q.to_f64().unwrap_or(f64::NAN);
     let z = f(&e.z);
-    Ok((f(&e.u), f(&e.v), z, 4.0 * U * z.abs()))
+    Ok((f(&e.u), f(&e.v), z, 4.0 * U * z.abs() + FLOOR))
 }
 
 /// The segment in floats for the filters (their margins cover the floats' errors), and

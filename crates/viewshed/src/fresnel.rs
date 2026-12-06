@@ -32,6 +32,7 @@
 //! rational arithmetic: the pieces' quadratics, the real roots of N isolated with a
 //! Sturm sequence.
 
+use crate::bilinear::FLOOR;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -174,10 +175,10 @@ fn w(t: f64) -> f64 {
 fn phi_lo(g: f64, wmin: f64, wmax: f64) -> f64 {
     if g >= 0.0 {
         let r = g / (wmax * (1.0 + 8.0 * U)).sqrt();
-        r * (1.0 - 4.0 * U)
+        r * (1.0 - 4.0 * U) - FLOOR
     } else if wmin > 0.0 {
         let r = g / (wmin * (1.0 - 8.0 * U)).sqrt();
-        r * (1.0 + 4.0 * U)
+        r * (1.0 + 4.0 * U) + FLOOR
     } else {
         f64::NEG_INFINITY
     }
@@ -370,7 +371,7 @@ impl<'a> Link<'a> {
         let (rows, cols) = (grid.rows as i64, grid.cols as i64);
         // the crossings' parameters are within ~4U coord cells of the exact ones (the float
         // ends and the division): widen by twice that
-        let eps = 8.0 * U * self.coord;
+        let eps = 8.0 * U * self.coord + FLOOR;
         let (ua, ub) = (self.fu + t0 * self.fdu, self.fu + t1 * self.fdu);
         let (va, vb) = (self.fv + t0 * self.fdv, self.fv + t1 * self.fdv);
         let fdz = self.fzb - self.fbend - self.fza;
@@ -429,7 +430,7 @@ impl<'a> Link<'a> {
                 // patch slope times the position errors
                 let zabs = z00.abs() + z01.abs() + z10.abs() + z11.abs();
                 let slope = d01.abs() + d10.abs() + e3.abs() * (2.0 + tc.abs() + tr.abs());
-                let eg = 64.0 * U * (self.fza.abs() + self.fzb.abs() + self.fbend.abs() + zabs * (1.0 + tc.abs()) * (1.0 + tr.abs()) + slope * self.coord) + self.fze;
+                let eg = 64.0 * U * (self.fza.abs() + self.fzb.abs() + self.fbend.abs() + zabs * (1.0 + tc.abs()) * (1.0 + tr.abs()) + slope * self.coord) + self.fze + FLOOR;
                 out.push(Pat {
                     tp,
                     g,
@@ -454,18 +455,18 @@ impl<'a> Link<'a> {
         }
         let [g0, g1, g2] = p.g;
         let q = g0 + s * (g1 + s * g2);
-        let e = p.eg + 4.0 * U * (g0.abs() + (s * g1).abs() + (s * s * g2).abs());
+        let e = p.eg + 4.0 * U * (g0.abs() + (s * g1).abs() + (s * s * g2).abs()) + FLOOR;
         let num = q + e;
         let wt = w(t);
         // the exact point is tp + s; t = fl(tp + s) is within U t of it: w within ~2U t (+ 4U w)
-        let werr = 4.0 * U * (t + wt);
+        let werr = 4.0 * U * (t + wt) + FLOOR;
         let v = if num >= 0.0 {
             if wt - werr <= 0.0 {
                 return;
             }
-            num / (wt - werr).sqrt() * (1.0 + 4.0 * U)
+            num / (wt - werr).sqrt() * (1.0 + 4.0 * U) + FLOOR
         } else {
-            num / (wt + werr).sqrt() * (1.0 - 4.0 * U)
+            num / (wt + werr).sqrt() * (1.0 - 4.0 * U) - FLOOR
         };
         if v < *best {
             *best = v;
@@ -479,12 +480,12 @@ impl<'a> Link<'a> {
         let tp = p.tp;
         let (t0, t1) = (tp + s0, tp + s1);
         // w over the piece: concave, min at an end; values within ~4U (t + w) of the exact
-        let werr = |t: f64| 4.0 * U * (t.abs() + w(t).abs());
+        let werr = |t: f64| 4.0 * U * (t.abs() + w(t).abs()) + FLOOR;
         let wmin = (w(t0) - werr(t0)).min(w(t1) - werr(t1));
         let wpk = w(0.5f64.clamp(t0, t1));
         let wmax = wpk + werr(0.5f64.clamp(t0, t1));
         let qv = |s: f64| g0 + s * (g1 + s * g2);
-        let qe = |s: f64| p.eg + 4.0 * U * (g0.abs() + (s * g1).abs() + (s * s * g2).abs());
+        let qe = |s: f64| p.eg + 4.0 * U * (g0.abs() + (s * g1).abs() + (s * s * g2).abs()) + FLOOR;
         // bound 1: the quadratic's minimum over the piece over sqrt(w) (good where gap > 0)
         let mut qmin = qv(s0).min(qv(s1));
         let mut qmine = qe(s0).max(qe(s1));
@@ -511,7 +512,7 @@ impl<'a> Link<'a> {
         let nddd = 3.0 * q2.abs();
         let dev = nd.abs() * h + ndd.abs() * h * h / 2.0 + nddd * h * h * h / 6.0;
         let mag = (g0.abs() + g1.abs() + g2.abs() + 1.0) * (w0.abs() + w1.abs() + m.abs() + 1.0) * (1.0 + m.abs()) * (1.0 + m.abs());
-        let en = 32.0 * U * mag + (dev + n.abs()) * 1e-12;
+        let en = 32.0 * U * mag + (dev + n.abs()) * 1e-12 + FLOOR;
         let b2 = if n.abs() > dev + en {
             // phi~ monotone: its minimum is at an end
             let end = |s: f64, t: f64| -> f64 {
@@ -525,10 +526,10 @@ impl<'a> Link<'a> {
             end(s0, t0).min(end(s1, t1))
         } else {
             let phim = q / wm.sqrt();
-            phim - phim.abs() * 8.0 * U - (n.abs() + dev + en) / (wmin * wmin.sqrt()) * h * (1.0 + 8.0 * U)
+            phim - phim.abs() * 8.0 * U - (n.abs() + dev + en) / (wmin * wmin.sqrt()) * h * (1.0 + 8.0 * U) - FLOOR
         };
         // the exact phi differs from phi~ by at most eg / sqrt(w)
-        let b2 = b2 - p.eg / wmin.sqrt() * (1.0 + 8.0 * U);
+        let b2 = b2 - p.eg / wmin.sqrt() * (1.0 + 8.0 * U) - FLOOR;
         b1.max(b2)
     }
 
@@ -662,7 +663,7 @@ impl<'a> Link<'a> {
                     r = qt.to_f64().unwrap_or(f64::INFINITY).abs() / wt.to_f64().unwrap_or(0.0).sqrt();
                 }
                 let phi = if qt.is_negative() { -r } else { r };
-                let (vl, vh) = if phi.is_infinite() { (phi, phi) } else { (phi - phi.abs() * 8.0 * U - sl, phi + phi.abs() * 8.0 * U) };
+                let (vl, vh) = if phi.is_infinite() { (phi, phi) } else { (phi - phi.abs() * 8.0 * U - sl - FLOOR, phi + phi.abs() * 8.0 * U + FLOOR) };
                 lo_all = lo_all.min(vl);
                 if vh < hi_all {
                     hi_all = vh;

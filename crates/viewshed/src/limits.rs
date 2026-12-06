@@ -11,6 +11,7 @@
 //! half turn is decided from the same vectors, except that two edges within rounding of
 //! each other (or of a full turn) are told apart by their angles.
 
+use crate::bilinear::FLOOR;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, Zero};
@@ -203,7 +204,7 @@ impl Limits {
     pub(crate) fn admits(&self, z: f64, r: i64, c: i64) -> bool {
         let o = &self.obs;
         let (du, dv) = (c as f64 - o.ue, r as f64 - o.ve);
-        let (e_du, e_dv) = (o.e_ue + U * du.abs(), o.e_ve + U * dv.abs());
+        let (e_du, e_dv) = (o.e_ue + U * du.abs() + FLOOR, o.e_ve + U * dv.abs() + FLOOR);
         if !self.far_enough(du, dv, r, c) {
             return false;
         }
@@ -234,7 +235,7 @@ impl Limits {
             return true;
         }
         // as bilinear.rs's `within`
-        let err = self.res * (self.obs.e_ue + self.obs.e_ve + U * (du.abs() + dv.abs())) + 8.0 * U * d;
+        let err = self.res * (self.obs.e_ue + self.obs.e_ve + U * (du.abs() + dv.abs())) + 8.0 * U * d + FLOOR;
         if d > self.min + 2.0 * err {
             return true;
         }
@@ -298,11 +299,11 @@ impl Limits {
     fn against(&self, t: f64, z: f64, du: f64, dv: f64, r: i64, c: i64) -> i8 {
         let o = &self.obs;
         let d = (du * du + dv * dv).sqrt() * self.res;
-        let e_d = self.res * 2.0 * (o.e_ue + o.e_ve + U * (du.abs() + dv.abs())) + 8.0 * U * d;
+        let e_d = self.res * 2.0 * (o.e_ue + o.e_ve + U * (du.abs() + dv.abs())) + 8.0 * U * d + FLOOR;
         let bend = self.drop * d * d;
-        let e_bend = self.drop.abs() * (2.0 * d * e_d + e_d * e_d) + 8.0 * U * bend.abs();
+        let e_bend = self.drop.abs() * (2.0 * d * e_d + e_d * e_d) + 8.0 * U * bend.abs() + FLOOR;
         let (v, s) = (z - bend + self.th - o.ze, t * d);
-        let err = 8.0 * U * (z.abs() + bend.abs() + self.th.abs() + o.ze.abs() + s.abs()) + e_bend + o.e_ze + t.abs() * e_d;
+        let err = 8.0 * U * (z.abs() + bend.abs() + self.th.abs() + o.ze.abs() + s.abs()) + e_bend + o.e_ze + t.abs() * e_d + FLOOR;
         let g = v - s;
         if g > 2.0 * err + f64::MIN_POSITIVE {
             return 1;

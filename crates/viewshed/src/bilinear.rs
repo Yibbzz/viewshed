@@ -49,6 +49,10 @@ pub(crate) mod hiding;
 
 const U: f64 = f64::EPSILON / 2.0; // 2^-53
 const INFL: f64 = 1.0 + 64.0 * U;
+/// Absolute floor on every certified error bound: a product can underflow (fl(x y) = x y (1 + d) + e,
+/// |e| <= 2^-1075, FLT model) when a height meets a tiny geometric factor (t, tc, tr, ue), and no
+/// relative bound covers that. 1e-300 is far above e times any operation count and amplification here.
+pub(crate) const FLOOR: f64 = 1e-300;
 const G3: f64 = 3.0 * U / (1.0 - 3.0 * U);
 const G4: f64 = 4.0 * U / (1.0 - 4.0 * U);
 const G12: f64 = 12.0 * U / (1.0 - 12.0 * U);
@@ -146,16 +150,17 @@ fn make_cell(s: &Setup, z_rc: f64, r: i64, c: i64) -> Cell {
     let (cf, rf) = (c as f64, r as f64);
     let du = cf - ue;
     let dv = rf - ve;
-    let e_du = INFL * (two_sum_err(cf, -ue, du).abs() + s.e_ue);
-    let e_dv = INFL * (two_sum_err(rf, -ve, dv).abs() + s.e_ve);
+    let e_du = INFL * (two_sum_err(cf, -ue, du).abs() + s.e_ue + FLOOR);
+    let e_dv = INFL * (two_sum_err(rf, -ve, dv).abs() + s.e_ve + FLOOR);
     let bend = drop * (du * du + dv * dv) * res * res;
     let e_s = 2.0 * du.abs() * e_du + e_du * e_du + 2.0 * dv.abs() * e_dv + e_dv * e_dv;
-    let e_bend = INFL * (6.0 * U * bend.abs() + drop.abs() * res * res * e_s * (1.0 + 8.0 * U));
+    let e_bend = INFL * (6.0 * U * bend.abs() + drop.abs() * res * res * e_s * (1.0 + 8.0 * U) + FLOOR);
     let dz = z_rc - bend + th - ze;
     let e_dz = INFL
         * (3.0 * U * (z_rc.abs() + bend.abs() + th.abs() + ze.abs()) * (1.0 + 4.0 * U)
             + e_bend
-            + s.e_ze);
+            + s.e_ze
+            + FLOOR);
     let mut delta: f64 = 0.0;
     for (p0, d, e_p, e_d, end) in [(ue, du, s.e_ue, e_du, cf), (ve, dv, s.e_ve, e_dv, rf)] {
         if d == 0.0 {
@@ -286,10 +291,12 @@ fn coord_errors(cell: &Cell, c0: f64, r0: f64, t: f64) -> (f64, f64) {
     let at = t.abs();
     let e_tc = 3.0 * U * (cell.ue.abs() + (t * cell.du).abs() + c0.abs()) * (1.0 + 4.0 * U)
         + cell.e_ue
-        + at * cell.e_du;
+        + at * cell.e_du
+        + FLOOR;
     let e_tr = 3.0 * U * (cell.ve.abs() + (t * cell.dv).abs() + r0.abs()) * (1.0 + 4.0 * U)
         + cell.e_ve
-        + at * cell.e_dv;
+        + at * cell.e_dv
+        + FLOOR;
     (e_tc, e_tr)
 }
 
@@ -315,7 +322,8 @@ fn gap_and_error(cell: &Cell, p: &Patch, t: f64) -> (f64, f64, f64, f64) {
             + pert
             + cell.e_ze
             + at * cell.e_dz
-            + t * t * cell.e_bend);
+            + t * t * cell.e_bend
+            + FLOOR);
     (g, err, e_tc, e_tr)
 }
 
@@ -352,13 +360,15 @@ fn derivatives(cell: &Cell, p: &Patch, ta: f64, e_tc: f64, e_tr: f64) -> (f64, f
                     + e_tr * du.abs()
                     + trb.abs() * cell.e_du
                     + e_tr * cell.e_du)
-            + 2.0 * ta.abs() * cell.e_bend)
+            + 2.0 * ta.abs() * cell.e_bend
+            + FLOOR)
         * (1.0 + 8.0 * U);
     let e_g2 = INFL
         * (G4 * (e3a * (du * dv).abs() + bend.abs())
             + e_e3 * (du * dv).abs()
             + e3m * (du.abs() * cell.e_dv + dv.abs() * cell.e_du + cell.e_du * cell.e_dv)
-            + cell.e_bend)
+            + cell.e_bend
+            + FLOOR)
         * (1.0 + 8.0 * U);
     (g1, e_g1, g2, e_g2)
 }
@@ -1362,7 +1372,7 @@ fn slope_hi(hmax: f64, ze_lo: f64, drop: f64, dl: f64, dh: f64) -> f64 {
     let n = hmax - ze_lo - drop * dd * dd;
     let n = n + REL * (hmax.abs() + ze_lo.abs() + (drop * dd * dd).abs());
     let v = if n >= 0.0 { n / dl } else { n / dh };
-    v + REL * v.abs()
+    v + REL * v.abs() + FLOOR
 }
 
 /// Nearest distance from the observer to patch (r0, c0), before margins.
@@ -1510,14 +1520,14 @@ fn target_slope_th(s: &Setup, cell: &Cell, zt: f64, theta: f64) -> Option<(f64, 
         let n = h - s.drop * dd * dd - (s.ze + s.e_ze);
         let n = n - REL * (h.abs() + (s.drop * dd * dd).abs() + s.ze.abs() + s.e_ze);
         let v = if n >= 0.0 { n / d_hi } else { n / d_lo };
-        v - REL * v.abs()
+        v - REL * v.abs() - FLOOR
     };
     let hi = {
         let dd = if s.drop >= 0.0 { d_lo } else { d_hi };
         let n = h - s.drop * dd * dd - (s.ze - s.e_ze);
         let n = n + REL * (h.abs() + (s.drop * dd * dd).abs() + s.ze.abs() + s.e_ze);
         let v = if n >= 0.0 { n / d_lo } else { n / d_hi };
-        v + REL * v.abs()
+        v + REL * v.abs() + FLOOR
     };
     let widen = 1e-9 + 8.0 * e_pos / d_lo;
     Some((lo, hi, theta, widen, dist))
@@ -1687,13 +1697,13 @@ fn bin_bounds_with(p: &Patch, s: &Setup, corner_angles: &[f64; 4], iv: &Interval
     // the observer's position error moves every point by e_pos, its eye by e_ze
     let err_obs = if d_near > 0.0 { (g * (e_pos / res) + s.e_ze) / d_near } else { f64::INFINITY };
     let (ub_v, size) = centre_max(p, s, cth, sth, d_near.max(0.0), d2hi / iv.cos_half + pad);
-    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack);
+    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack) + FLOOR;
     let mut lb = f64::NEG_INFINITY;
     if covers && d1hi < d2lo {
         let (a, b) = (d1hi / iv.cos_half + pad, d2lo * iv.cos_half - pad);
         if a < b {
             let (lb_v, size) = centre_max(p, s, cth, sth, a, b);
-            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack);
+            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack) - FLOOR;
         }
     }
     (lb, ub)
@@ -1843,13 +1853,13 @@ fn bin_bounds_pp(p: &Patch, q: &PatchPoly, s: &Setup, corner_angles: &[f64; 4], 
     let d_near = d1lo * iv.cos_half - pad;
     let err_obs = if d_near > 0.0 { (g * (e_pos / res) + s.e_ze) / d_near } else { f64::INFINITY };
     let (ub_v, size) = centre_max_pp(q, s, cth, sth, d_near.max(0.0), d2hi / iv.cos_half + pad);
-    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack);
+    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack) + FLOOR;
     let mut lb = f64::NEG_INFINITY;
     if covers && d1hi < d2lo {
         let (a, b) = (d1hi / iv.cos_half + pad, d2lo * iv.cos_half - pad);
         if a < b {
             let (lb_v, size) = centre_max_pp(q, s, cth, sth, a, b);
-            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack);
+            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack) - FLOOR;
         }
     }
     (lb, ub)
@@ -1903,14 +1913,14 @@ fn ray_bounds(p: &Patch, s: &Setup, theta: f64, w: f64, covers: bool) -> (f64, f
     let d_near = d1 - pad;
     let err_obs = if d_near > 0.0 { (g * (e_pos / res) + s.e_ze) / d_near } else { f64::INFINITY };
     let (ub_v, size) = centre_max(p, s, cth, sth, d_near.max(0.0), d2 + pad);
-    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack);
+    let ub = ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack) + FLOOR;
     let mut lb = f64::NEG_INFINITY;
     if covers {
         // distances every ray of the interval crosses inside the patch
         let (a, b) = (d1hi + pad, d2lo - pad);
         if a < b {
             let (lb_v, size) = centre_max(p, s, cth, sth, a, b);
-            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack);
+            lb = lb_v - slack - err_obs - REL_B * (size + lb_v.abs() + slack) - FLOOR;
         }
     }
     (lb, ub)
@@ -2744,7 +2754,7 @@ fn ub_beyond(p: &Patch, s: &Setup, corner_angles: &[f64; 4], iv: &Interval, dcla
     }
     let err_obs = (g * (e_pos / res) + s.e_ze) / d_near;
     let (ub_v, size) = centre_max(p, s, cth, sth, d_near, d_far);
-    ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack)
+    ub_v + slack + err_obs + REL_B * (size + ub_v.abs() + slack) + FLOOR
 }
 
 fn near_table(grid: &Grid, s: &Setup, eye: f64) -> Option<NearTable> {
