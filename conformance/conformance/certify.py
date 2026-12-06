@@ -125,8 +125,8 @@ def make_cell(ue, ve, ze, e_ue, e_ve, e_ze, th, drop, res, z_rc, r, c):
     it, each with a bound on its distance from the exact value."""
     du = c - ue
     dv = r - ve
-    e_du = INFL * (abs(two_sum_err(c, -ue, du)) + e_ue + FLOOR)
-    e_dv = INFL * (abs(two_sum_err(r, -ve, dv)) + e_ve + FLOOR)
+    e_du = INFL * (abs(two_sum_err(c, -ue, du)) + e_ue)
+    e_dv = INFL * (abs(two_sum_err(r, -ve, dv)) + e_ve)
     bend = drop * (du * du + dv * dv) * res * res
     e_s = 2 * abs(du) * e_du + e_du * e_du + 2 * abs(dv) * e_dv + e_dv * e_dv
     e_bend = INFL * (6 * U * abs(bend) + abs(drop) * res * res * e_s * (1 + 8 * U) + FLOOR)

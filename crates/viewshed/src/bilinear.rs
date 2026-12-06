@@ -150,8 +150,8 @@ fn make_cell(s: &Setup, z_rc: f64, r: i64, c: i64) -> Cell {
     let (cf, rf) = (c as f64, r as f64);
     let du = cf - ue;
     let dv = rf - ve;
-    let e_du = INFL * (two_sum_err(cf, -ue, du).abs() + s.e_ue + FLOOR);
-    let e_dv = INFL * (two_sum_err(rf, -ve, dv).abs() + s.e_ve + FLOOR);
+    let e_du = INFL * (two_sum_err(cf, -ue, du).abs() + s.e_ue);
+    let e_dv = INFL * (two_sum_err(rf, -ve, dv).abs() + s.e_ve);
     let bend = drop * (du * du + dv * dv) * res * res;
     let e_s = 2.0 * du.abs() * e_du + e_du * e_du + 2.0 * dv.abs() * e_dv + e_dv * e_dv;
     let e_bend = INFL * (6.0 * U * bend.abs() + drop.abs() * res * res * e_s * (1.0 + 8.0 * U) + FLOOR);
