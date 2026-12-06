@@ -317,12 +317,15 @@ impl<'a> H<'a> {
             (n, e)
         };
         let f_at = |s: f64| -> (f64, f64) {
+            // s is 0 (handled before) or >= 1/|d|: n/s and s*s keep their relative accuracy
+            debug_assert!(s >= 1e-150, "horizon: step {s} below the range the bounds assume");
             let (n, e) = n_at(s);
             let f = n / s;
             (f, e / s + ERR * f.abs() + FLOOR)
         };
         // f'(s) = (N'(s) s - N(s)) / s^2 with N'(s) = (g01 + e3 v') dx + (g10 + e3 u') dy - 2 curv s
         let fp_at = |s: f64| -> (f64, f64) {
+            debug_assert!(s >= 1e-150, "horizon: step {s} below the range the bounds assume");
             let (up_, vp) = (u0 + s * dx, v0 + s * dy);
             let np = (g01 + e3 * vp) * dx + (g10 + e3 * up_) * dy - 2.0 * self.curv * s;
             let enp = ERR * (gb * (dx.abs() + dy.abs()) * (1.0 + up_.abs() + vp.abs()) + self.curv * s.abs()) + FLOOR;
