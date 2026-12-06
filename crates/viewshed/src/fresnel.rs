@@ -235,7 +235,7 @@ impl<'a> Link<'a> {
         // test hook VIEWSHED_FRESNEL_EXACT_ALL: every link through the exact fallback
         if !(self.scale.is_finite() && self.scale > 0.0)
             || self.cells == 0.0
-            || std::env::var_os("VIEWSHED_FRESNEL_EXACT_ALL").is_some()
+            || crate::knob("VIEWSHED_FRESNEL_EXACT_ALL").is_some()
         {
             // the floats can't resolve the link's length: all in exact arithmetic
             let (_, hi, t) = self.exact_min(&[(0.0, 1.0)]);

@@ -53,6 +53,13 @@ impl Observer {
 // The limits the exact bounds assume (Terrain::new).
 const MAX_SIDE: usize = 100_000;
 const MAX_HEIGHT: f64 = 1e7;
+/// Nonzero heights smaller than this are refused, so that no product the bounds form underflows.
+const MIN_HEIGHT: f64 = 1e-200;
+
+/// Beyond the heights the exact bounds assume: over MAX_HEIGHT, or nonzero below MIN_HEIGHT (NaN passes).
+fn out_of_range(h: f64) -> bool {
+    h.abs() > MAX_HEIGHT || (h != 0.0 && h.abs() < MIN_HEIGHT)
+}
 const MIN_RES: f64 = 1e-6;
 const MAX_RES: f64 = 1e6;
 
@@ -69,9 +76,9 @@ pub struct Terrain {
 impl Terrain {
     /// `heights` row by row (`f64`, or anything that converts to it, such as `f32`), and a GDAL
     /// geotransform. The checks of [`Grid::new`], and the limits the exact bounds assume: sides
-    /// of at most 100,000 cells ([`Error::RasterTooLarge`]), heights within ±1e7
-    /// ([`Error::HeightOutOfRange`]) and a cell size in 1e-6 ..= 1e6
-    /// ([`Error::CellSizeOutOfRange`]). Its methods also refuse eye and target heights over 1e7
+    /// of at most 100,000 cells ([`Error::RasterTooLarge`]), heights within ±1e7 and, unless 0, at least 1e-200
+    /// in size ([`Error::HeightOutOfRange`]) and a cell size in 1e-6 ..= 1e6
+    /// ([`Error::CellSizeOutOfRange`]). Its methods also refuse eye and target heights over 1e7 or nonzero below 1e-200
     /// ([`Error::InvalidHeight`], or [`Error::InvalidPointHeight`] for pairs) and an earth whose
     /// curvature drops more than 1e7 across the raster's diagonal ([`Error::CurvatureOutOfRange`]). Cells are taken as squares of side `|transform[1]|`
     /// (`|transform[5]|` may differ from it by up to 1e-9 of it); the answers are exact for that.
@@ -81,7 +88,7 @@ impl Terrain {
         if rows > MAX_SIDE || cols > MAX_SIDE {
             return Err(Error::RasterTooLarge { rows, cols });
         }
-        if let Some(i) = z.iter().position(|v| v.abs() > MAX_HEIGHT) {
+        if let Some(i) = z.iter().position(|&v| out_of_range(v)) {
             return Err(Error::HeightOutOfRange { row: i / cols, col: i % cols });
         }
         let res = transform[1].abs();
@@ -127,7 +134,7 @@ impl Terrain {
         };
         check_options(&opts)?;
         self.checked(&[])?;
-        if let Some(index) = watchers.iter().position(|w| w.height > MAX_HEIGHT) {
+        if let Some(index) = watchers.iter().position(|w| out_of_range(w.height)) {
             return Err(Error::Observer { index, error: Box::new(Error::InvalidHeight) });
         }
         bilinear::hiding::hiding_height(&self.grid(), watchers, &opts)
@@ -244,10 +251,10 @@ impl Terrain {
         heights(h)
     }
 
-    /// Pair heights over MAX_HEIGHT; NaN and negative ones keep the functions' own check.
+    /// Pair heights out of range; NaN and negative ones keep the functions' own check.
     fn pairs(&self, pairs: &[(Observer, Observer)]) -> Result<(), Error> {
         self.checked(&[])?;
-        match pairs.iter().position(|(a, b)| a.height > MAX_HEIGHT || b.height > MAX_HEIGHT) {
+        match pairs.iter().position(|(a, b)| out_of_range(a.height) || out_of_range(b.height)) {
             Some(pair) => Err(Error::InvalidPointHeight { pair }),
             None => Ok(()),
         }
@@ -292,7 +299,7 @@ fn exact_only(mode: Mode) -> Result<(), Error> {
 }
 
 fn heights(h: &[f64]) -> Result<(), Error> {
-    if h.iter().all(|&h| (0.0..=MAX_HEIGHT).contains(&h)) { Ok(()) } else { Err(Error::InvalidHeight) }
+    if h.iter().all(|&h| (0.0..=MAX_HEIGHT).contains(&h) && !out_of_range(h)) { Ok(()) } else { Err(Error::InvalidHeight) }
 }
 
 fn point(o: Observer) -> Point {
@@ -367,22 +374,24 @@ mod tests {
     fn eye_target_and_earth_limits_are_enforced() {
         let gt = [0.0, 1.0, 0.0, 8.0, 0.0, -1.0];
         let t = Terrain::new(&[0.0; 64], 8, 8, gt).unwrap();
-        let (ok, big) = (1e7, 1e7 * (1.0 + f64::EPSILON));
+        let ok = 1e7;
         let at = |h| Observer::at(2.5, 2.5).height(h);
         let far = |h| Observer::at(6.5, 5.5).height(h);
         let none = |_: usize, _: usize| true;
-        assert!(t.viewshed(at(ok)).target_height(ok).run().is_ok());
-        assert_eq!(t.viewshed(at(big)).run(), Err(Error::InvalidHeight));
-        assert_eq!(t.viewshed(at(1.6)).target_height(big).run(), Err(Error::InvalidHeight));
-        assert_eq!(t.reverse_viewshed(at(1.6), big, None, Mode::Exact), Err(Error::InvalidHeight));
-        assert_eq!(t.cumulative(&[at(1.6), at(big)], Range::default(), Mode::Exact, &none), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
-        assert_eq!(t.visibility_index(1, big, Range::default(), Mode::Exact, &none), Err(Error::InvalidHeight));
-        assert_eq!(t.hiding_height(&[at(1.6), at(big)], None, Mode::Exact), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
-        assert!(t.line_of_sight(at(ok), far(ok), Mode::Exact).is_ok());
-        assert_eq!(t.lines_of_sight(&[(at(1.0), far(1.0)), (at(1.0), far(big))], Mode::Exact), Err(Error::InvalidPointHeight { pair: 1 }));
-        assert_eq!(t.fresnel_clearance(&[(at(big), far(1.0))], 1e9, Mode::Exact).err(), Some(Error::InvalidPointHeight { pair: 0 }));
-        assert_eq!(t.shadow(Sun { azimuth_deg: 40.0, elevation_deg: 30.0 }, big, Mode::Exact).err(), Some(Error::InvalidHeight));
-        assert_eq!(t.horizon(30.0, big, None, Mode::Exact).err(), Some(Error::InvalidHeight));
+        for big in [1e7 * (1.0 + f64::EPSILON), 1e-300, 5e-324] {
+            assert!(t.viewshed(at(ok)).target_height(ok).run().is_ok());
+            assert_eq!(t.viewshed(at(big)).run(), Err(Error::InvalidHeight));
+            assert_eq!(t.viewshed(at(1.6)).target_height(big).run(), Err(Error::InvalidHeight));
+            assert_eq!(t.reverse_viewshed(at(1.6), big, None, Mode::Exact), Err(Error::InvalidHeight));
+            assert_eq!(t.cumulative(&[at(1.6), at(big)], Range::default(), Mode::Exact, &none), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
+            assert_eq!(t.visibility_index(1, big, Range::default(), Mode::Exact, &none), Err(Error::InvalidHeight));
+            assert_eq!(t.hiding_height(&[at(1.6), at(big)], None, Mode::Exact), Err(Error::Observer { index: 1, error: Box::new(Error::InvalidHeight) }));
+            assert!(t.line_of_sight(at(ok), far(ok), Mode::Exact).is_ok());
+            assert_eq!(t.lines_of_sight(&[(at(1.0), far(1.0)), (at(1.0), far(big))], Mode::Exact), Err(Error::InvalidPointHeight { pair: 1 }));
+            assert_eq!(t.fresnel_clearance(&[(at(big), far(1.0))], 1e9, Mode::Exact).err(), Some(Error::InvalidPointHeight { pair: 0 }));
+            assert_eq!(t.shadow(Sun { azimuth_deg: 40.0, elevation_deg: 30.0 }, big, Mode::Exact).err(), Some(Error::InvalidHeight));
+            assert_eq!(t.horizon(30.0, big, None, Mode::Exact).err(), Some(Error::InvalidHeight));
+        }
         // the curvature drop across the raster's diagonal, (1 - k) d^2 / 2R, at most 1e7
         let d2 = 2.0 * 64.0; // (8 cells)^2 * 2, res 1
         let radius = |r: f64| t.clone().with_earth(Earth { curvature: true, refraction: 0.0, radius: r });
@@ -409,7 +418,11 @@ mod tests {
         assert_eq!(Terrain::new(&vec![0.0; 100_001], 100_001, 1, gt(1.0)).err(), Some(Error::RasterTooLarge { rows: 100_001, cols: 1 }));
         let mut z = vec![1e7, -1e7, f64::NAN, 0.0];
         assert!(Terrain::new(&z, 2, 2, gt(1.0)).is_ok());
-        for bad in [1e7 * (1.0 + f64::EPSILON), -1.5e7, 1e300] {
+        for ok in [1e-200, -1e-200, -0.0] {
+            z[3] = ok;
+            assert!(Terrain::new(&z, 2, 2, gt(1.0)).is_ok(), "{ok}");
+        }
+        for bad in [1e7 * (1.0 + f64::EPSILON), -1.5e7, 1e300, 1e-201, -1e-300, 5e-324, f64::MIN_POSITIVE / 2.0] {
             z[3] = bad;
             assert_eq!(Terrain::new(&z, 2, 2, gt(1.0)).err(), Some(Error::HeightOutOfRange { row: 1, col: 1 }), "{bad}");
         }

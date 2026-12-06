@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --release -p viewshed
+      - run: cargo test --release -p viewshed --features test-knobs
 
   python:
     # Builds the package and runs its tests plus the conformance suite (oracles,
@@ -48,7 +48,7 @@ jobs:
           PY=$([ "$RUNNER_OS" = Windows ] && echo .venv/Scripts/python || echo .venv/bin/python)
           uv pip install --python .venv maturin pytest numpy numba
           "$PY" -c "import numba; print('numba', numba.__version__)"   # oracle_numba's tests must run
-          VIRTUAL_ENV=$PWD/.venv "$PY" -m maturin develop --release
+          VIRTUAL_ENV=$PWD/.venv "$PY" -m maturin develop --release -F test-knobs
           echo "PY=$PWD/$PY" >> "$GITHUB_ENV"
       - name: Package tests
         working-directory: python
@@ -78,7 +78,7 @@ jobs:
         run: |
           python3 -m venv --system-site-packages .venv
           .venv/bin/pip install maturin
-          VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --release
+          VIRTUAL_ENV=$PWD/.venv .venv/bin/python -m maturin develop --release -F test-knobs
       - name: Conformance tests including GRASS
         working-directory: conformance
         env:

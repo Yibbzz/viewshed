@@ -8,7 +8,7 @@ bindings are checked too:
 
 ```bash
 cd python && uv venv --system-site-packages .venv && uv pip install --python .venv/bin/python maturin pytest "numpy<2"
-.venv/bin/maturin develop --release && cd ../conformance
+.venv/bin/maturin develop --release -F test-knobs && cd ../conformance
 PY=../python/.venv/bin/python
 $PY -m pytest tests                    # the suite's own tests
 $PY -m conformance.run --quick         # ~1 min

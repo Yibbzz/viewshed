@@ -2,10 +2,17 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
-## Unreleased
+## 0.6.2 (2026-12-06)
 
 ### Fixed
 - `horizon`, `shadow`, `sun_hours`, `sky_view_factor` and `openness` at azimuths that are multiples of 45 degrees: the direction is now the exact diagonal, the same on every platform. It came from `sin` and `cos`, which don't give equal components at 45 degrees and round differently on Windows and Linux; where a ray runs through cell corners (by no-data or the raster's edge), answers differed by platform, by up to 121 degrees of horizon at a few cells. Answers at those azimuths can change at such cells; they match the exact oracle for the diagonal. (The known problem listed for 0.6.0 and 0.5.0.)
+
+### Changed
+- The `VIEWSHED_*` environment variables (test settings: the viewshed's mode and sector count, invariant checks, forced fallbacks, timing output) are read only when the crate is built with the new `test-knobs` feature, which this repository's tests use. The published crate and wheels ignore them, so no environment variable changes what the library does.
+- `Terrain` also refuses nonzero heights smaller than 1e-200 in size, in the raster (`HeightOutOfRange`) and for eyes and targets (`InvalidHeight`, `InvalidPointHeight`): the exact bounds assume no rounding underflows, which such heights (subnormal ones included) could break. Zero is fine.
+
+### Added
+- A conformance check (with `VIEWSHED_CHECK`) that the exact viewshed's sector mode decides every target exactly once, in its own sector, or hides it in a culled block there (Lemma S0 of the proof): a target nobody decided would read hidden.
 
 ## 0.6.1 (2026-12-02)
 

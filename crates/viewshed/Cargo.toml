@@ -1,6 +1,6 @@
 [package]
 name = "viewshed"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 rust-version = "1.80"
 description = "Fast, exact line-of-sight viewsheds: the GRASS r.viewshed model, and exact line of sight on the bilinear surface."
@@ -10,6 +10,10 @@ documentation = "https://docs.rs/viewshed"
 readme = "README.md"
 keywords = ["viewshed", "gis", "visibility", "line-of-sight", "terrain"]
 categories = ["science::geo", "algorithms"]
+
+[features]
+# Reads the VIEWSHED_* test hooks from the environment (this repository's tests only).
+test-knobs = []
 
 [dependencies]
 num-bigint = "0.4"

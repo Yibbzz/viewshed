@@ -349,5 +349,6 @@ fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sun_samples_py, m)?)?;
     m.add("Cancelled", m.py().get_type::<Cancelled>())?;
     m.add("MEAN_EARTH_RADIUS", vs::MEAN_EARTH_RADIUS)?;
+    m.add("_TEST_KNOBS", vs::internal::TEST_KNOBS)?;
     Ok(())
 }

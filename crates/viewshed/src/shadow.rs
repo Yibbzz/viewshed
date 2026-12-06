@@ -216,7 +216,7 @@ impl<'a> Setup<'a> {
             // walk stops at s_loc, and a patch beyond it must be a qualifying entry): walking a
             // little further only decides more patches on the ray, which is always sound
             s_loc: C0 + (dx.abs() + dy.abs()) / l2 * (1.0 + 1e-9) + 1e-9,
-            check: std::env::var("VIEWSHED_SHADOW_CHECK").is_ok(),
+            check: crate::knob("VIEWSHED_SHADOW_CHECK").is_some(),
             stencil: Vec::new(),
             pg: Vec::new(),
             pd: Vec::new(),

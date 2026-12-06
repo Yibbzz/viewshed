@@ -1477,7 +1477,7 @@ struct Lap {
 
 impl Lap {
     fn new() -> Lap {
-        Lap { on: std::env::var("VIEWSHED_DEBUG").is_ok(), t: std::time::Instant::now() }
+        Lap { on: crate::knob("VIEWSHED_DEBUG").is_some(), t: std::time::Instant::now() }
     }
 
     fn lap(&mut self, name: &str) {
@@ -2839,7 +2839,7 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
     let kb = CULL_BLOCK;
     // VIEWSHED_SECN overrides the sector count (conformance runs few sectors so that
     // blocks fit inside them and culling is exercised on small rasters)
-    let nsec = sector_count(std::env::var("VIEWSHED_SECN").ok().as_deref());
+    let nsec = sector_count(crate::knob("VIEWSHED_SECN").as_deref());
     let base = -PI + SEC_SHIFT;
     let width = 2.0 * PI / nsec as f64;
     let to_sec = |t: f64| {
@@ -2950,7 +2950,7 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
     // stretch crosses is in the bins, in a culled block, walked (a straddler) or, for a
     // target above u_near, nearer than NEAR. (A margin cut by 0.01 cells fails it on
     // most conformance jobs; the outputs themselves differ only on rare grazing cells.)
-    let check = std::env::var("VIEWSHED_CHECK").is_ok();
+    let check = crate::knob("VIEWSHED_CHECK").is_some();
     let pidx = |r0: i64, c0: i64| ((r0 + 1) * (cols_i + 1) + (c0 + 1)) as usize;
     // u_near: an upper bound on the slope of every point of the patches left out of the
     // bins (nearer than NEAR): each patch's highest corner over its distance range. A
@@ -2979,17 +2979,18 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
     };
     // per direction: a bound on every surface point near the observer (tighter than
     // u_near, which is one bound for all directions); VIEWSHED_NONEAR (tests) turns it off
-    let near_tab = if std::env::var("VIEWSHED_NONEAR").is_ok() { None } else { near_table(grid, s, eye) };
+    let near_tab = if crate::knob("VIEWSHED_NONEAR").is_some() { None } else { near_table(grid, s, eye) };
     let near_tab = &near_tab;
     let isr = &is_target;
-    // per sector: decided cells, undecided cells (settled after), CPU seconds
-    type SectorOut = (Vec<(usize, bool)>, Vec<(usize, Vec<(i64, i64)>)>, f64);
+    // per sector: decided cells, undecided cells (settled after), CPU seconds, and with
+    // VIEWSHED_CHECK the targets left hidden in culled blocks
+    type SectorOut = (Vec<(usize, bool)>, Vec<(usize, Vec<(i64, i64)>)>, f64, Vec<usize>);
     let results: Vec<SectorOut> = (0..nsec)
         .into_par_iter()
         .map(|k| {
             let t_sec = std::time::Instant::now();
             if !wanted[k] {
-                return (Vec::new(), Vec::new(), 0.0);
+                return (Vec::new(), Vec::new(), 0.0, Vec::new());
             }
             let (a, b) = (base + k as f64 * width - SEC_MARGIN, base + (k + 1) as f64 * width + SEC_MARGIN);
             let mut bins = SBins::new(a, b, scale);
@@ -3003,6 +3004,7 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
             let mut failed = vec![-1i64; nlev];
             let mut out = Vec::new();
             let mut undecided = Vec::new();
+            let mut culled = Vec::new();
             let mut und_p: Vec<(i64, i64)> = Vec::new();
             let mut covered = if check { vec![false; (rows + 1) * (cols + 1)] } else { Vec::new() };
             let mut max_far = f64::NEG_INFINITY;
@@ -3036,6 +3038,13 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
                                 for r in r0..(r0 + kb).min(rows) {
                                     for c in c0..(c0 + kb).min(cols) {
                                         covered[pidx(r as i64, c as i64)] = true;
+                                        let i = r * cols + c;
+                                        if isr[i] {
+                                            let th = ang.vertex(r as i64, c as i64).unwrap_or_else(|| (r as f64 - s.ve).atan2(c as f64 - s.ue));
+                                            if sec_of(th) == k {
+                                                culled.push(i);
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3127,17 +3136,37 @@ fn sector_phase(grid: &Grid, s: &Setup, pyr: &Pyramid, cells: &[(i64, i64)], see
                     out.push((i, visible));
                 }
             }
-            (out, undecided, t_sec.elapsed().as_secs_f64())
+            (out, undecided, t_sec.elapsed().as_secs_f64(), culled)
         })
         .collect();
     if lap.on {
-        let mut ts: Vec<(f64, usize)> = results.iter().enumerate().map(|(k, (_, _, t))| (*t, k)).collect();
+        let mut ts: Vec<(f64, usize)> = results.iter().enumerate().map(|(k, (_, _, t, _))| (*t, k)).collect();
         let sum: f64 = ts.iter().map(|x| x.0).sum();
         ts.sort_by(|x, y| y.0.total_cmp(&x.0));
         eprintln!("phase x:sector-cpu {sum:.3}s max {:.3}s top {:?}", ts[0].0, ts.iter().take(3).map(|(t, k)| format!("{k}:{t:.3}")).collect::<Vec<_>>());
     }
+    if check {
+        // Lemma S0: every target is decided, left undecided or culled exactly once, and by
+        // its own sector (seen starts false, so a target nobody wrote would read hidden)
+        let mut owner = vec![usize::MAX; rows * cols];
+        for (k, (v, u, _, cu)) in results.iter().enumerate() {
+            for i in v.iter().map(|x| x.0).chain(u.iter().map(|x| x.0)).chain(cu.iter().copied()) {
+                assert!(owner[i] == usize::MAX, "VIEWSHED_CHECK: target {i} written by sectors {} and {k}", owner[i]);
+                owner[i] = k;
+            }
+        }
+        for (i, &o) in owner.iter().enumerate() {
+            if isr[i] {
+                let (r, c) = ((i / cols) as i64, (i % cols) as i64);
+                let th = ang.vertex(r, c).unwrap_or_else(|| (r as f64 - s.ve).atan2(c as f64 - s.ue));
+                assert!(o == sec_of(th), "VIEWSHED_CHECK: target ({r}, {c}) of sector {} written by {o}", sec_of(th));
+            } else {
+                assert!(o == usize::MAX, "VIEWSHED_CHECK: non-target {i} written by sector {o}");
+            }
+        }
+    }
     let mut undecided = Vec::new();
-    for (v, u, _) in results {
+    for (v, u, _, _) in results {
         for (i, vis) in v {
             seen[i] = vis;
         }
@@ -3364,10 +3393,10 @@ fn decide(grid: &Grid, s: &Setup, opts: &Options) -> Result<Vec<bool>, Error> {
         Horizon,
         Sector,
     }
-    let mode = match std::env::var("VIEWSHED_MODE").as_deref() {
-        Ok("rows") => Mode::Rows,
-        Ok("horizon") => Mode::Horizon,
-        Ok("sector") => Mode::Sector,
+    let mode = match crate::knob("VIEWSHED_MODE").as_deref() {
+        Some("rows") => Mode::Rows,
+        Some("horizon") => Mode::Horizon,
+        Some("sector") => Mode::Sector,
         _ if cells.len() >= HORIZON_MIN => Mode::Sector,
         _ => Mode::Rows,
     };

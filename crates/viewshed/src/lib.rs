@@ -40,6 +40,18 @@ mod sunpos;
 mod sweep;
 mod terrain;
 
+/// A `VIEWSHED_*` test hook (mode, sector count, invariant checks, forced fallbacks, timing output),
+/// read from the environment only when the crate is built with the `test-knobs` feature, which
+/// this repository's own tests use. Without it no environment variable changes what the library does.
+#[cfg(feature = "test-knobs")]
+pub(crate) fn knob(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+#[cfg(not(feature = "test-knobs"))]
+pub(crate) fn knob(_name: &str) -> Option<String> {
+    None
+}
+
 pub use fresnel::{Clearance, SPEED_OF_LIGHT};
 pub use shadow::Sun;
 pub use sky::{Openness, SkyViewFactor};
@@ -68,6 +80,9 @@ pub mod internal {
     pub use crate::sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
     pub use crate::sunpos::{sun_hours, sun_hours_between};
     use crate::{Error, Grid, Options};
+
+    /// Whether this build reads the `VIEWSHED_*` test hooks (the `test-knobs` feature).
+    pub const TEST_KNOBS: bool = cfg!(feature = "test-knobs");
 
     pub fn viewshed(grid: &Grid, x: f64, y: f64, opts: &Options) -> Result<Vec<bool>, Error> {
         crate::viewshed(grid, x, y, opts)
@@ -193,7 +208,7 @@ impl fmt::Display for Error {
             Error::LimitsNotSupported => write!(f, "min_distance, azimuth and elevation limits are not supported for reverse viewsheds"),
             Error::Cancelled => write!(f, "cancelled"),
             Error::RasterTooLarge { rows, cols } => write!(f, "a {rows} x {cols} raster: sides of at most 100,000 cells are supported"),
-            Error::HeightOutOfRange { row, col } => write!(f, "the height at row {row}, column {col} is beyond +-1e7 (not supported)"),
+            Error::HeightOutOfRange { row, col } => write!(f, "the height at row {row}, column {col} is beyond +-1e7, or nonzero and smaller than 1e-200 (not supported)"),
             Error::CellSizeOutOfRange => write!(f, "the cell size must be between 1e-6 and 1e6"),
             Error::CurvatureOutOfRange => write!(f, "the earth's curvature drops more than 1e7 across the raster (earth_radius too small)"),
         }

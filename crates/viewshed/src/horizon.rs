@@ -160,11 +160,11 @@ impl<'a> H<'a> {
             stencil: Vec::new(),
             zmax,
             amax: span,
-            check: std::env::var("VIEWSHED_HORIZON_CHECK").is_ok(),
-            force_fallback: std::env::var("VIEWSHED_HORIZON_FALLBACK_ALL").is_ok(),
-            force_exact: std::env::var("VIEWSHED_HORIZON_EXACT_ALL").is_ok(),
-            detrend: std::env::var("VIEWSHED_HORIZON_NODETREND").is_err(),
-            tie: std::env::var("VIEWSHED_HORIZON_NOTIE").is_err(),
+            check: crate::knob("VIEWSHED_HORIZON_CHECK").is_some(),
+            force_fallback: crate::knob("VIEWSHED_HORIZON_FALLBACK_ALL").is_some(),
+            force_exact: crate::knob("VIEWSHED_HORIZON_EXACT_ALL").is_some(),
+            detrend: crate::knob("VIEWSHED_HORIZON_NODETREND").is_none(),
+            tie: crate::knob("VIEWSHED_HORIZON_NOTIE").is_none(),
             cut: smax_hi.is_finite(),
             rmax: max_distance.unwrap_or(f64::INFINITY),
             smax_lo,
@@ -485,7 +485,7 @@ impl<'a> H<'a> {
                 redo.push(i);
             }
         }
-        if std::env::var("VIEWSHED_HORIZON_STATS").is_ok() {
+        if crate::knob("VIEWSHED_HORIZON_STATS").is_some() {
             eprintln!("horizon: {} of {} cells to the exact fallback", redo.len(), n);
         }
         let exact: Vec<(u32, f64)> = redo

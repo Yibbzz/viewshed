@@ -30,7 +30,7 @@ def _bin():
         cargo = str(Path.home() / ".cargo/bin/cargo") if (Path.home() / ".cargo/bin/cargo").exists() else shutil.which("cargo")
         if not cargo:
             return None
-        r = subprocess.run([cargo, "build", "--release", "-q", "--examples"], cwd=REPO, capture_output=True, text=True)
+        r = subprocess.run([cargo, "build", "--release", "-q", "--examples", "--features", "test-knobs"], cwd=REPO, capture_output=True, text=True)
         b = REPO / "target/release/examples/raw_sun_hours"
         _BIN = b if r.returncode == 0 and b.exists() else False
     return _BIN or None

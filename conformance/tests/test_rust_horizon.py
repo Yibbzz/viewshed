@@ -30,7 +30,7 @@ def _bin(name="raw_horizon"):
         cargo = str(Path.home() / ".cargo/bin/cargo") if (Path.home() / ".cargo/bin/cargo").exists() else shutil.which("cargo")
         if not cargo:
             return None
-        r = subprocess.run([cargo, "build", "--release", "-q", "--examples"], cwd=REPO, capture_output=True, text=True)
+        r = subprocess.run([cargo, "build", "--release", "-q", "--examples", "--features", "test-knobs"], cwd=REPO, capture_output=True, text=True)
         _BIN = r.returncode == 0 and (REPO / "target/release/examples/raw_horizon").exists()
     return REPO / f"target/release/examples/{name}" if _BIN else None
 
