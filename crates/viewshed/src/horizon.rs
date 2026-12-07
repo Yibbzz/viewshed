@@ -8,9 +8,10 @@
 //! (as [`shadow`](crate::shadow)); rays leave the raster: nothing beyond the edge counts. T is
 //! shadowed by a sun in that direction iff `Hs(T) > dz` (consistency with shadows).
 //!
-//! Guarantee: each value is within `1e-9 res + 1e-12 |Hs|` of the exact supremum (certified per cell;
-//! cells whose certified enclosure is wider are recomputed with the stretches decided in rational
-//! arithmetic). Not correctly rounded: an enclosure would have to collapse to one float.
+//! Guarantee: each returned value `h` is within `1e-9 res + 1e-12 |h|` of the exact supremum
+//! (the tolerance is taken at the returned value; certified per cell; cells whose certified
+//! enclosure is wider are recomputed with the stretches decided in rational arithmetic).
+//! Not correctly rounded: an enclosure would have to collapse to one float.
 //!
 //! Method (research notes: horizon-maps-2026-11-24.md, horizon-rigour-2026-11-24.md): lateral strips
 //! along the direction; per strip a segment tree over the patches sorted by their along-ray
