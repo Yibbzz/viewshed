@@ -39,6 +39,7 @@ mod sky;
 mod sunpos;
 mod sweep;
 mod terrain;
+mod tin;
 
 /// A `VIEWSHED_*` test hook (mode, sector count, invariant checks, forced fallbacks, timing output),
 /// read from the environment only when the crate is built with the `test-knobs` feature, which
@@ -78,6 +79,7 @@ pub mod internal {
     pub use crate::multi::{cumulative, cumulative_with_progress, visibility_index, visibility_index_with_progress};
     pub use crate::shadow::{shadow, shadow_vec, ShadowOptions};
     pub use crate::sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
+    pub use crate::tin::{Seen, Tin};
     pub use crate::sunpos::{sun_hours, sun_hours_between};
     use crate::{Error, Grid, Options};
 

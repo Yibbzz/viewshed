@@ -341,9 +341,59 @@ fn observer_pairs(pairs: Vec<PyPair>) -> Vec<(vs::Observer, vs::Observer)> {
     pairs.into_iter().map(|(a, b)| (observer(a), observer(b))).collect()
 }
 
+/// Exact line of sight on a TIN (research use; not public API yet).
+#[pyclass(name = "_Tin", frozen)]
+struct PyTin(vs::internal::Tin);
+
+#[pymethods]
+impl PyTin {
+    /// points: (n, 3) float64 x, y, z; triangles: (m, 3) int64 indices into points.
+    #[new]
+    fn new(py: Python<'_>, points: PyReadonlyArray2<'_, f64>, triangles: PyReadonlyArray2<'_, i64>) -> PyResult<Self> {
+        if points.shape()[1] != 3 || triangles.shape()[1] != 3 {
+            return Err(PyValueError::new_err("points must be (n, 3) and triangles (m, 3)"));
+        }
+        let p: Vec<[f64; 3]> = points.as_slice()?.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let t = triangles.as_slice()?;
+        if t.iter().any(|&i| i < 0 || i > u32::MAX as i64) {
+            return Err(PyValueError::new_err("triangle indices must be in 0..2^32"));
+        }
+        let t: Vec<[u32; 3]> = t.chunks_exact(3).map(|c| [c[0] as u32, c[1] as u32, c[2] as u32]).collect();
+        let tin = py.detach(|| vs::internal::Tin::new(&p, &t)).map_err(PyValueError::new_err)?;
+        Ok(PyTin(tin))
+    }
+
+    /// uint8 per target: 0 hidden, 1 visible, 2 outside the triangulation or beyond max_distance.
+    #[pyo3(signature = (observer, observer_height, targets, target_height, max_distance=None))]
+    fn viewshed<'py>(&self, py: Python<'py>, observer: (f64, f64), observer_height: f64, targets: PyReadonlyArray2<'py, f64>, target_height: f64, max_distance: Option<f64>) -> PyResult<Bound<'py, PyAny>> {
+        if targets.shape()[1] != 2 {
+            return Err(PyValueError::new_err("targets must be (k, 2)"));
+        }
+        let t: Vec<[f64; 2]> = targets.as_slice()?.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let seen = py.detach(|| self.0.viewshed(observer, observer_height, &t, target_height, max_distance)).map_err(PyValueError::new_err)?;
+        Ok(PyArray1::from_vec(py, seen.into_iter().map(|s| s as u8).collect::<Vec<u8>>()).into_any())
+    }
+
+    /// True / False, or None if either end is outside the triangulation.
+    fn line_of_sight(&self, py: Python<'_>, a: (f64, f64, f64), b: (f64, f64, f64)) -> PyResult<Option<bool>> {
+        py.detach(|| self.0.line_of_sight(a, b)).map_err(PyValueError::new_err)
+    }
+
+    /// The exact surface height rounded to the nearest float, or None outside.
+    fn height(&self, x: f64, y: f64) -> Option<f64> {
+        self.0.height_f64(x, y)
+    }
+
+    #[getter]
+    fn triangle_count(&self) -> usize {
+        self.0.triangle_count()
+    }
+}
+
 #[pymodule]
 fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTerrain>()?;
+    m.add_class::<PyTin>()?;
     m.add_function(wrap_pyfunction!(rviewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_position_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_samples_py, m)?)?;
