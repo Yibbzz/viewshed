@@ -1934,6 +1934,13 @@ struct Cand {
     ub: f64,
 }
 
+/// A candidate's upper bound as an ordering key: NaN (no bound) counts as +inf, so it is never
+/// the one dropped and never lost from `over`. NaN's sign is not reliable (x86 makes inf - inf
+/// negative, constant folding positive), and `total_cmp` puts a negative NaN below everything.
+fn ub_key(ub: f64) -> f64 {
+    if ub.is_nan() { f64::INFINITY } else { ub }
+}
+
 struct Bins {
     low: Vec<f64>,
     cand: Vec<Vec<Cand>>,
@@ -2025,10 +2032,10 @@ impl Bins {
                             let (m, _) = cand[li]
                                 .iter()
                                 .enumerate()
-                                .min_by(|a, b| a.1.ub.total_cmp(&b.1.ub))
+                                .min_by(|a, b| ub_key(a.1.ub).total_cmp(&ub_key(b.1.ub)))
                                 .unwrap();
                             let dropped = cand[li].swap_remove(m);
-                            over[li] = over[li].max(dropped.ub);
+                            over[li] = over[li].max(ub_key(dropped.ub));
                         }
                     }
                 }
@@ -2475,9 +2482,9 @@ impl SBins {
             }
             self.cand[li].push(Cand { r0, c0, lo_in: hp.lo_in, hi_in: hp.hi_in, ub });
             if self.cand[li].len() > CAND_CAP {
-                let (m, _) = self.cand[li].iter().enumerate().min_by(|x, y| x.1.ub.total_cmp(&y.1.ub)).unwrap();
+                let (m, _) = self.cand[li].iter().enumerate().min_by(|x, y| ub_key(x.1.ub).total_cmp(&ub_key(y.1.ub))).unwrap();
                 let dropped = self.cand[li].swap_remove(m);
-                self.over[li] = self.over[li].max(dropped.ub);
+                self.over[li] = self.over[li].max(ub_key(dropped.ub));
             }
         }
     }
