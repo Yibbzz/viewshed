@@ -341,6 +341,61 @@ fn observer_pairs(pairs: Vec<PyPair>) -> Vec<(vs::Observer, vs::Observer)> {
     pairs.into_iter().map(|(a, b)| (observer(a), observer(b))).collect()
 }
 
+/// Viewshed under a bounded DEM error (research use; not public API yet). int8 raster:
+/// 1 certainly visible, -1 certainly hidden, 0 uncertain, 2 no data / beyond max_distance.
+/// `error`: one value, or one per cell (flattened, rows * cols), each >= 0.
+#[pyfunction(name = "_bounded_viewshed")]
+#[pyo3(signature = (dem, transform, observer, observer_height, target_height, error, curvature=false, refraction=0.13, earth_radius=vs::MEAN_EARTH_RADIUS, max_distance=None))]
+#[allow(clippy::too_many_arguments)]
+fn bounded_viewshed_py<'py>(
+    py: Python<'py>,
+    dem: PyReadonlyArray2<'py, f64>,
+    transform: [f64; 6],
+    observer: (f64, f64),
+    observer_height: f64,
+    target_height: f64,
+    error: numpy::PyReadonlyArray1<'py, f64>,
+    curvature: bool,
+    refraction: f64,
+    earth_radius: f64,
+    max_distance: Option<f64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let (rows, cols) = (dem.shape()[0], dem.shape()[1]);
+    let z = dem.as_slice()?;
+    let e = error.as_slice()?;
+    let bad = |m: &str| Err(PyValueError::new_err(m.to_string()));
+    if rows < 2 || cols < 2 {
+        return bad("the raster must be at least 2 x 2");
+    }
+    let [x0, res, rx, y0, ry, nres] = transform;
+    if rx != 0.0 || ry != 0.0 || !(res > 0.0) || nres != -res {
+        return bad("north-up transforms with square cells only: [x0, res, 0, y0, 0, -res]");
+    }
+    if e.len() != 1 && e.len() != rows * cols {
+        return bad("error must have one value or one per cell");
+    }
+    if e.iter().any(|v| !(v.is_finite() && *v >= 0.0)) {
+        return bad("error values must be finite and >= 0");
+    }
+    if !(observer_height >= 0.0 && target_height >= 0.0) {
+        return bad("observer_height and target_height must be >= 0");
+    }
+    let (co, ro) = ((observer.0 - x0) / res - 0.5, (y0 - observer.1) / res - 0.5);
+    if !(co >= 0.0 && ro >= 0.0 && co <= (cols - 1) as f64 && ro <= (rows - 1) as f64) {
+        return bad("the observer must lie between the outer cell centres");
+    }
+    let k = if curvature { (1.0 - refraction) / (2.0 * earth_radius) } else { 0.0 };
+    let s = vs::internal::BoundedSetup { z, rows, cols, e, co, ro, h: observer_height, th: target_height, k, res, max_cells: max_distance.map(|m| m / res) };
+    {
+        let (c0, r0) = ((co.floor() as usize).min(cols - 2), (ro.floor() as usize).min(rows - 2));
+        if [(r0, c0), (r0, c0 + 1), (r0 + 1, c0), (r0 + 1, c0 + 1)].iter().any(|&(r, c)| z[r * cols + c].is_nan()) {
+            return bad("no data under the observer");
+        }
+    }
+    let out = py.detach(|| vs::internal::bounded_viewshed(&s));
+    Ok(PyArray1::from_vec(py, out).reshape([rows, cols])?.into_any())
+}
+
 /// Exact line of sight on a TIN (research use; not public API yet).
 #[pyclass(name = "_Tin", frozen)]
 struct PyTin(vs::internal::Tin);
@@ -394,6 +449,7 @@ impl PyTin {
 fn _viewshed(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTerrain>()?;
     m.add_class::<PyTin>()?;
+    m.add_function(wrap_pyfunction!(bounded_viewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(rviewshed_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_position_py, m)?)?;
     m.add_function(wrap_pyfunction!(sun_samples_py, m)?)?;

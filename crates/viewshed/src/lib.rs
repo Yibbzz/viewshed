@@ -27,6 +27,7 @@
 use std::fmt;
 
 mod bilinear;
+mod bounded;
 mod fast;
 mod fresnel;
 mod horizon;
@@ -80,6 +81,7 @@ pub mod internal {
     pub use crate::shadow::{shadow, shadow_vec, ShadowOptions};
     pub use crate::sky::{openness, sky_view_factor, OpennessOptions, SkyOptions};
     pub use crate::tin::{Seen, Tin};
+    pub use crate::bounded::{bounded_viewshed, classify as bounded_classify, Setup as BoundedSetup, HIDDEN as BOUNDED_HIDDEN, NONE as BOUNDED_NONE, UNCERTAIN as BOUNDED_UNCERTAIN, VISIBLE as BOUNDED_VISIBLE};
     pub use crate::sunpos::{sun_hours, sun_hours_between};
     use crate::{Error, Grid, Options};
 
