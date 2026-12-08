@@ -6,7 +6,7 @@ Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly
 
 ## Status
 
-0.6.3 on PyPI and crates.io (0.6.3 closes a gap at the edge of floating-point range in every exact bound; 0.6.2 makes the test settings test-only, refuses tiny nonzero heights and fixes the diagonal directions; 0.6.1 fixes a rare gap in the exact viewshed's error bounds and refuses inputs outside the limits its exact answers assume; 0.6.0 put every question on `Terrain`, exact on the bilinear surface by default, added `hiding_height` and a fast viewshed mode, and removed the old functions; see [CHANGELOG.md](CHANGELOG.md)). See [BRIEF.md](BRIEF.md) for the plan and [`conformance/`](conformance/) for how every result is checked.
+0.7.0 on PyPI and crates.io (0.7.0 adds experimental exact visibility on triangulated surfaces (TINs) and viewsheds under a bounded DEM error (`viewshed.experimental`), and fixes a rare hidden cell read as visible next to non-finite intermediate values; 0.6.3 closes a gap at the edge of floating-point range in every exact bound; 0.6.2 makes the test settings test-only, refuses tiny nonzero heights and fixes the diagonal directions; 0.6.1 fixes a rare gap in the exact viewshed's error bounds and refuses inputs outside the limits its exact answers assume; 0.6.0 put every question on `Terrain`, exact on the bilinear surface by default, added `hiding_height` and a fast viewshed mode, and removed the old functions; see [CHANGELOG.md](CHANGELOG.md)). See [BRIEF.md](BRIEF.md) for the plan and [`conformance/`](conformance/) for how every result is checked.
 
 - **Exact, and checked.** Everything a `Terrain` answers is exact on the bilinear surface (heights at cell centres, bilinear between them) and is checked against independent oracles in rational arithmetic (see [Bilinear surface](#bilinear-surface)); float decisions are certified by rigorous rounding-error bounds, ties settled exactly. `rviewshed` is the model GRASS `r.viewshed` uses. It matches GRASS 8.4 on every cell of the conformance suite, with and without earth curvature and refraction, and an oracle written from the method's description backs that up; on large real rasters a few cells in a million can differ, apparently from rounding near ties. Accuracy against real geometry is measured on analytic scenes and continuous surfaces.
 - **Fast.** Rust on all cores: an exact viewshed over 2,001 × 2,001 cells takes 0.2–1.0 s on a 4-core desktop (table below). `rviewshed`, a radial sweep, takes about 1 s and 100 MB for a 1,000-cell radius on a 4-core laptop, against 8–9 s for `r.viewshed`. `Terrain.viewshed` also has an approximate fast mode.
@@ -217,6 +217,38 @@ How much exactness matters here: over a midsummer day, a fast sampled sweep (Cor
 ## Releasing
 
 The version is written in four places (`crates/viewshed/Cargo.toml`, `crates/viewshed-py/Cargo.toml`, `python/pyproject.toml`, `python/viewshed/__init__.py`); `python scripts/check_versions.py` checks they agree. Add the release to `CHANGELOG.md`. Pushing a tag `vX.Y.Z` that matches runs the `wheels` workflow: it builds abi3 wheels for Linux (x86_64, aarch64), macOS (Intel, Apple) and Windows, installs and tests each one on Python 3.9 and 3.13, then publishes to PyPI (trusted publishing, `pypi` environment) and crates.io (`CARGO_REGISTRY_TOKEN` in the `crates-io` environment). Nothing is published if the versions and tag disagree or any test fails.
+
+## Experimental: TINs and bounded DEM error
+
+`viewshed.experimental` holds two additions whose interface may still change in a minor release
+(pin the version you cite). Both are exact in the same sense as the rest of the package.
+
+`Tin(points, triangles)` is the surface of a triangulation of points (x, y, z), for example lidar
+ground points through `scipy.spatial.Delaunay`. `line_of_sight`, `viewshed` (at any target points)
+and `height` follow the bilinear surface's rule: the eye and targets are at the surface plus their
+heights, and a target is hidden when the sight line passes strictly below the surface somewhere
+(touching is visible). Every test is a sign decided in outward-rounded interval arithmetic, or in
+exact rational arithmetic when that is not enough. Triangulate in coordinates centred near zero:
+at map coordinates in the millions, qhull silently drops points.
+
+```python
+from scipy.spatial import Delaunay
+from viewshed.experimental import Tin
+
+xy0 = pts[:, :2].mean(axis=0)
+local = pts - [*xy0, 0.0]
+tin = Tin(local, Delaunay(local[:, :2]).simplices)
+codes = tin.viewshed(observer=(0.0, 0.0), targets=cell_centres - xy0, height=1.6)  # 1 / -1 / 2
+```
+
+`bounded_viewshed(dem, transform, observer, error)` answers for every DEM within `error` of the
+given one (one bound, or one per cell; the surface bilinear between the cell centres, the
+observer's and target's own cells moving with their errors): `VISIBLE` (1) where the cell is
+visible for all of them, `HIDDEN` (-1) where it is hidden for all of them, `UNCERTAIN` (0)
+otherwise. `VISIBLE` is exact: along each sight line the worst error at each point is
+`f0(s) + sum e_k |c_k(s)|`, and a cell is marked visible if and only if that never rises above
+the line (up to a relative margin of 1e-9 that only moves borderline cells to `UNCERTAIN`).
+`HIDDEN` is sound but not tight. With `error=0` the result is the exact viewshed.
 
 ## Licence
 

@@ -2,6 +2,31 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## 0.7.0 (2026-12-08)
+
+### Added
+- `viewshed.experimental` (interface may change in a minor release):
+  - `Tin`: exact line of sight, viewsheds and heights on the surface of a triangulation of points
+    (x, y, z), such as lidar ground points. Same visibility rule as the bilinear surface; every
+    breakpoint test (edge crossings and vertices on the sight line) is a sign decided in
+    outward-rounded interval arithmetic, or in exact rational arithmetic when the interval
+    contains zero. Checked against an independent Fraction oracle.
+  - `bounded_viewshed`: visibility under a bounded DEM error (one bound or one per cell):
+    certainly visible (exact), certainly hidden (sound) and uncertain cells. Equals the exact
+    viewshed with no error; checked against random, extreme and worst-case error fields.
+  - Rust: `internal::Tin` and `internal::bounded_viewshed` (not stable API).
+
+### Fixed
+- The exact viewshed could read a hidden cell as visible when a patch's bound was NaN (non-finite
+  intermediate values, e.g. heights near 1e308) and a sector bin held more than 48 candidates:
+  the candidate with the smallest bound was dropped by an ordering that puts a negative NaN first,
+  and its bound was then lost. Whether the NaN came out negative depended on the build (debug
+  builds failed `a_nan_bound_keeps_its_patch`). A NaN bound is now never the one dropped. No
+  effect on finite inputs of ordinary size.
+
+### Documentation
+- Horizon maps: the tolerance `1e-9 res + 1e-12 |h|` is taken at the returned value `h`.
+
 ## 0.6.3 (2026-12-06)
 
 ### Fixed
