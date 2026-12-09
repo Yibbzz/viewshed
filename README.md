@@ -248,7 +248,38 @@ visible for all of them, `HIDDEN` (-1) where it is hidden for all of them, `UNCE
 otherwise. `VISIBLE` is exact: along each sight line the worst error at each point is
 `f0(s) + sum e_k |c_k(s)|`, and a cell is marked visible if and only if that never rises above
 the line (up to a relative margin of 1e-9 that only moves borderline cells to `UNCERTAIN`).
-`HIDDEN` is sound but not tight. With `error=0` the result is the exact viewshed.
+`HIDDEN` is always correct, and exact when the observer is at a cell centre. With `error=0` the
+result is the exact viewshed. It is now also `viewshed.certain_viewshed` (below).
+
+## Visibility under DEM error
+
+`certain_viewshed` and `probable_viewshed` (in `viewshed`, from `viewshed.uncertainty`) say how far
+a viewshed can be trusted when the DEM itself is uncertain.
+
+`certain_viewshed(dem, transform, observer, error)` takes a hard bound (one number or one per cell)
+and returns `CERTAIN_VISIBLE` (1), `CERTAIN_HIDDEN` (-1), `UNCERTAIN` (0) or `NO_DATA` (2). With the
+observer at a cell centre both certain classes are exact: along a sight line, every error
+coefficient keeps its sign, so a single field is the worst case at every point at once (+error
+everywhere and -error at the observer's and target's cells hides a target as much as possible; the
+mirror field shows it as much as possible). A target is certainly visible iff it is visible under
+the first, and certainly hidden iff it is hidden under the second. With an off-centre observer the
+visible class stays exact and the hidden class stays correct but may miss cells.
+
+`probable_viewshed(dem, transform, observer, sigma, model="mixed", n=200, seed=0)` estimates the
+probability that each cell is visible, running the exact viewshed on each of `n` random error
+fields, so the result shows the effect of the DEM error alone and no bias from an approximate
+algorithm. Models: `"white"`, `"smooth"` (Gaussian kernel, `range_m`), `"mixed"` (fitted to two
+lidar surveys of one site: 8 % uncorrelated, 44 % 3 m, 48 % 100 m) or your own
+`((variance share, kernel s.d. in metres), ...)`. It returns `p`, its standard error `se`, and with
+`clip=k` (fields clipped to +-k sigma) the `certain_viewshed` classes for error `k * sigma`, which
+`p` is checked against.
+
+```python
+import viewshed
+
+r = viewshed.probable_viewshed(dem, transform, observer=(x, y), sigma=0.15, n=200, clip=4)
+p, certain = r["p"], r["certain"]  # p is exactly 1 / 0 on certainly visible / hidden cells
+```
 
 ## Licence
 

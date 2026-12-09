@@ -2,6 +2,21 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
+## Unreleased
+
+### Added
+- `certain_viewshed` and `probable_viewshed` (also `viewshed.uncertainty`, with `error_field` and the
+  `MIXED_LIDAR` model): visibility under DEM error. `certain_viewshed` is `experimental.bounded_viewshed`
+  promoted, with the classes named `CERTAIN_VISIBLE` / `CERTAIN_HIDDEN` / `UNCERTAIN` / `NO_DATA`.
+  `probable_viewshed` is a Monte Carlo probability of visibility with the exact viewshed on every
+  realisation (white, smooth, survey-fitted mixed, or custom correlated error; per-cell sigma; optional
+  clipping, checked against the certain classes).
+
+### Changed
+- Documented that certainly hidden is exact, not just sound, when the observer is at a cell centre
+  (one error field is the worst case along the whole sight line). Tested against that field on every
+  cell of three grids.
+
 ## 0.7.0 (2026-12-08)
 
 ### Added

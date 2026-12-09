@@ -31,7 +31,8 @@ import numpy as np
 from . import _viewshed, reference
 
 __version__ = "0.7.0"
-__all__ = ["Terrain", "rviewshed", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference"]
+__all__ = ["Terrain", "rviewshed", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference",
+           "certain_viewshed", "probable_viewshed"]
 
 MEAN_EARTH_RADIUS = _viewshed.MEAN_EARTH_RADIUS
 """IUGG mean earth radius in metres, the default `earth_radius`. GRASS uses the
@@ -576,3 +577,6 @@ def rviewshed(dem, transform, observer, observer_height=1.6, target_height=0.0,
         return visible
     window = _window(_transform(transform), visible.shape, x, y, _distance(max_distance))
     return visible[window].copy(), window
+
+
+from .uncertainty import certain_viewshed, probable_viewshed  # noqa: E402  (needs Terrain)

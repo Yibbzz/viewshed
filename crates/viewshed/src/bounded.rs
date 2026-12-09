@@ -14,8 +14,10 @@
 //!
 //! - **certainly visible** iff f0(s) + sum_k e_k |c_k(s)| <= 0 for every s: exact (the worst
 //!   error can be chosen per s, and one s is all blocking needs);
-//! - **certainly hidden** if f0(s) - sum_k e_k |c_k(s)| > 0 at some s: sound, not tight (a
-//!   single error field would have to hide the target at every s at once).
+//! - **certainly hidden** if f0(s) - sum_k e_k |c_k(s)| > 0 at some s: always sound, and exact
+//!   when the observer is at a cell centre: then no c_k changes sign along the ray (c_k >= 0
+//!   off the observer's and target's cells, <= 0 on them), so one error field is the worst
+//!   case at every s at once. Off centre, the observer patch's c_k can change sign.
 //!
 //! Near the target every c_k vanishes (the target's own cell carries it), so ground-level targets
 //! are not penalised twice; the same holds at the observer.

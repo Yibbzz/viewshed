@@ -98,8 +98,8 @@ def bounded_viewshed(dem, transform, observer, error, height=1.6, target_height=
       VISIBLE (1): visible for every DEM within the bound. Exact: a cell is marked so if and only
           if this holds (up to a relative margin of 1e-9 that only moves borderline cells to
           UNCERTAIN).
-      HIDDEN (-1): hidden for every DEM within the bound. Sound but not tight: some cells that are
-          always hidden may be reported UNCERTAIN.
+      HIDDEN (-1): hidden for every DEM within the bound. Always correct, and exact when the
+          observer is at a cell centre (see viewshed.certain_viewshed, the same function).
       UNCERTAIN (0): neither shown.
       NO_DATA (2): no data at the cell, or farther than max_distance.
 
