@@ -30,7 +30,7 @@ import numpy as np
 
 from . import _viewshed, reference
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 __all__ = ["Terrain", "rviewshed", "sun_position", "Cancelled", "MEAN_EARTH_RADIUS", "reference",
            "certain_viewshed", "probable_viewshed"]
 

@@ -2,7 +2,7 @@
 
 All notable changes to `viewshed` (the Rust crate and the Python package, which share a version).
 
-## Unreleased
+## 0.8.0 (2026-12-09)
 
 ### Added
 - `certain_viewshed` and `probable_viewshed` (also `viewshed.uncertainty`, with `error_field` and the
