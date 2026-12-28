@@ -2,6 +2,10 @@
 
 **Fast, exact line-of-sight viewsheds** for Python and Rust.
 
+![3D terrain around Zermatt: the ground visible from Gornergrat in orange, the Matterhorn among it, and hidden ground in grey](docs/viewshed-3d.png)
+
+*What you can see from Gornergrat, above Zermatt: an exact `Terrain.viewshed` over 666 × 766 cells of 30 m terrain, with cast shadows from `Terrain.shadow`. Heights are drawn 1.25× for effect. Made by [`scripts/readme_figure.py`](scripts/readme_figure.py). Produced using Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.*
+
 Most fast viewshed tools approximate line of sight; GDAL's, for example, wrongly hid 1–5% of visible ground in our tests. The exact ones are slow to call or hard to install. `viewshed` aims to be both exact and fast: a Rust core, NumPy in and out, `pip install` on any platform with no GDAL, GRASS or compiler, and first-class support for many observers (cumulative viewsheds, visibility index, wind-turbine ZTV).
 
 ## Status
