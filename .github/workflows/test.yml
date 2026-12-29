@@ -1,7 +1,9 @@
 name: test
 
 on:
-  push:
+  push:  # main and release tags only: a pull request's branch is tested by pull_request
+    branches: [main]
+    tags: ["v*"]
   pull_request:
 
 jobs:
