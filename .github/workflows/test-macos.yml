@@ -1,0 +1,44 @@
+name: test macOS
+
+# The Python tests on macOS, apart from test.yml: GitHub often has no macOS runner free and
+# cancels the job after 15 minutes, which marked every push as failed. Weekly, on version
+# tags, and by hand (Actions > test macOS > Run workflow), for a change that may matter there.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+  push:
+    tags: ["v*"]
+
+jobs:
+  python:
+    # The same steps as test.yml's python job: change both together.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.13"]
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v7
+      - name: Build and install
+        working-directory: python
+        run: |
+          uv venv --python ${{ matrix.python }} .venv
+          PY=.venv/bin/python
+          uv pip install --python .venv maturin pytest numpy numba
+          "$PY" -c "import numba; print('numba', numba.__version__)"   # oracle_numba's tests must run
+          VIRTUAL_ENV=$PWD/.venv "$PY" -m maturin develop --release -F test-knobs
+          echo "PY=$PWD/$PY" >> "$GITHUB_ENV"
+      - name: Package tests
+        working-directory: python
+        run: '"$PY" -m pytest -q tests'
+      - name: Conformance tests
+        working-directory: conformance
+        env:
+          CONFORMANCE_STRICT: "1"
+        run: '"$PY" -m pytest -q -rs tests'
